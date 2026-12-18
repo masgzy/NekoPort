@@ -1,22 +1,18 @@
-import java.util.Base64
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
 
-// CI / local release signing: reads keystore from environment variables.
-// KEYSTORE_BASE64 (base64 encoded .jks/.keystore), KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
-val envKeystoreB64: String? = System.getenv("KEYSTORE_BASE64")
-val envKeystorePass: String? = System.getenv("KEYSTORE_PASSWORD")
-val envKeyAlias: String? = System.getenv("KEY_ALIAS")
-val envKeyPass: String? = System.getenv("KEY_PASSWORD")
+// CI-only signing; formal Release APKs are unsigned until the isolated signing job.
+val ciKeystorePath: String? = System.getenv("CI_KEYSTORE_FILE")
+val ciKeystorePass: String? = System.getenv("CI_KEYSTORE_PASSWORD")
+val ciKeyAlias: String? = System.getenv("CI_KEY_ALIAS")
+val ciKeyPass: String? = System.getenv("CI_KEY_PASSWORD")
 
-// Single source of truth for the release identity; the CI release job
-// verifies the pushed tag against baseVersionName.
-val baseVersionName = "0.1.0-alpha.11"
-val baseVersionCode = 14
+// Single source of truth for the release identity; the release action checks the tag.
+val baseVersionName = "0.1.0-alpha.12+sig"
+val baseVersionCode = 15
 
 android {
     namespace = "io.github.masgzy.nekoport"
@@ -46,14 +42,12 @@ android {
     }
 
     signingConfigs {
-        if (!envKeystoreB64.isNullOrBlank()) {
+        if (!ciKeystorePath.isNullOrBlank()) {
             create("ci") {
-                val ksFile = rootProject.file("nekoport-release.keystore")
-                ksFile.writeBytes(Base64.getDecoder().decode(envKeystoreB64))
-                storeFile = ksFile
-                storePassword = envKeystorePass
-                keyAlias = envKeyAlias
-                keyPassword = envKeyPass
+                storeFile = rootProject.file(ciKeystorePath)
+                storePassword = ciKeystorePass
+                keyAlias = ciKeyAlias
+                keyPassword = ciKeyPass
             }
         }
     }
@@ -63,22 +57,15 @@ android {
             isMinifyEnabled = false
             isShrinkResources = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.findByName("ci") ?: run {
-                // A silent debug-signed "release" APK is easy to mistake for
-                // a real release build and distribute; fail loudly instead.
-                // (assembleDebug still works locally - only release tasks
-                // require the CI keystore environment.)
-                val wantsRelease = gradle.startParameter.taskNames.any {
-                    it.contains("release", ignoreCase = true) || it.contains("bundle", ignoreCase = true)
-                }
-                if (wantsRelease) {
-                    throw GradleException(
-                        "release build requires signing env vars: KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD " +
-                            "(use assembleDebug for local development)",
-                    )
-                }
-                signingConfigs.getByName("debug")
-            }
+            signingConfig = null // formal signing happens in the isolated release-signing job
+        }
+        create("ci") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".ci"
+            versionNameSuffix = "-ci"
+            matchingFallbacks += listOf("release")
+            signingConfig = signingConfigs.findByName("ci")
+                ?: throw GradleException("CI build requires CI_KEYSTORE_FILE / CI_KEYSTORE_PASSWORD / CI_KEY_ALIAS / CI_KEY_PASSWORD")
         }
     }
 
@@ -124,7 +111,8 @@ androidComponents {
                 else -> 9 // universal: highest, so it upgrades any split
             }
             val outputImpl = output as com.android.build.api.variant.impl.VariantOutputImpl
-            outputImpl.outputFileName.set("NekoPort-$baseVersionName-$label.apk")
+            val ciSuffix = if (variant.buildType == "ci") "-ci" else ""
+            outputImpl.outputFileName.set("NekoPort-$baseVersionName$ciSuffix-$label.apk")
             outputImpl.versionCode.set(baseVersionCode * 10 + abiCode)
         }
     }
