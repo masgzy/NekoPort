@@ -64,8 +64,8 @@ android {
             applicationIdSuffix = ".ci"
             versionNameSuffix = "-ci"
             matchingFallbacks += listOf("release")
+            // Debug tasks configure all build types too; only the CI APK workflow supplies this signing config.
             signingConfig = signingConfigs.findByName("ci")
-                ?: throw GradleException("CI build requires CI_KEYSTORE_FILE / CI_KEYSTORE_PASSWORD / CI_KEY_ALIAS / CI_KEY_PASSWORD")
         }
     }
 

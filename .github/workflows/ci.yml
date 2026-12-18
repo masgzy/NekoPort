@@ -49,7 +49,7 @@ jobs:
           umask 077
           printf '%s' "$CI_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/ci-release.p12"
           test -s "$RUNNER_TEMP/ci-release.p12"
-          keytool -list -keystore "$RUNNER_TEMP/ci-release.p12" -storetype PKCS12 -storepass "$CI_KEYSTORE_PASSWORD" -alias "$CI_KEY_ALIAS" >/dev/null
+          keytool -list -keystore "$RUNNER_TEMP/ci-release.p12" -storepass "$CI_KEYSTORE_PASSWORD" -alias "$CI_KEY_ALIAS" >/dev/null
       - name: Build CI APKs
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
