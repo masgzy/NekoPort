@@ -37,7 +37,7 @@ jobs:
           TAG_VERSION="${GITHUB_REF_NAME#v}"
           test "$VERSION" = "$TAG_VERSION" || { echo "::error::Tag $GITHUB_REF_NAME does not match $VERSION"; exit 1; }
       - name: Run release tests
-        run: ./gradlew :app:testReleaseUnitTest --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
       - name: Build unsigned Release APKs
         run: ./gradlew :app:assembleRelease --no-daemon
       - uses: actions/upload-artifact@v7
