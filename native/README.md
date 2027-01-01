@@ -73,6 +73,9 @@ CA Java keystore 拆成独立子包后，上游会删除空目录。产品配方
 `etc/tls/certs/.nekoport-empty-store`，保留目录，不改变 PEM CA bundle、不加入
 Java 子包、不忽略悬空链接。仅该 marker 新增到运行时路径白名单；修改后的 CA
 配方摘要写入 `patchedFilesSha256`，全文随 source-recipes 保留。
+修复后的[第二轮原生 CI](https://github.com/masgzy/NekoPort/actions/runs/53101019681)
+已完成 ci/aarch64 编译及候选打包；输入、摘要与离线检查边界见
+[本轮验证记录](validation-20270101.md)。这不代表 release appId、其他 ABI 或真机已通过。
 官方通用许可证链接可从同一固定 checkout 的 `termux-licenses/LICENSES`
 补齐正文并记录哈希，不暗中从目标 repo 下载包。
 tar.gz 根只有 `bundle.json` 和 `prefix/`，内部仅目录/普通文件，不含链接、
@@ -108,8 +111,8 @@ python3 -m unittest discover -s scripts/native -p 'test_native.py' -v
 ```
 
 需要 Python 3.10+ 和 `dpkg --compare-versions`。fixture 测试不访问网络、不需要
-Docker/NDK，不会执行 native 程序。本机未执行 native 编译；远程已实际执行上述
-首轮 ci/aarch64 构建，打包失败，尚不能视为已取得候选包或完成真机验证。
+Docker/NDK，不会执行 native 程序。本机未执行 native 编译；远程第二轮
+ci/aarch64 已取得真实候选包，并通过本地 Kotlin 消费端离线校验，未完成真机验证。
 
 跨语言契约测试使用真实 producer 输出（仍是人工构造的 ELF fixture，不是编译结果）：
 
