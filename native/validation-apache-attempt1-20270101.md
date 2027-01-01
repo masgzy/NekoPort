@@ -65,5 +65,6 @@ Fresh detached checkout: Termux
   synthetic package files, plus notice extraction from the verified real source.
   This fixture archive is not a compiled Android runtime.
 
-This correction still needs a new native CI build and actual artifact audit.
-No result from the failed run is relabeled as a test of the corrected commit.
+The subsequent corrected-commit run succeeded and its actual artifact was
+audited separately: [Apache candidate validation](validation-apache-20270101.md).
+No result from this failed first run is relabeled as a test of the correction.
