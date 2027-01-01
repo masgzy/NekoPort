@@ -110,8 +110,8 @@ jobs:
           ./scripts/run-docker.sh env TERMUX_INSTALL_DEPS=false \
             ./build-package.sh -F -a "$ARCH" --library bionic lighttpd \
             2>&1 | tee ../artifacts/build.log
-          ./scripts/run-docker.sh bash -c \
-            'printf "NDK source.properties\n"; cat "$HOME/lib/android-ndk-r30/source.properties"; printf "Host clang\n"; clang --version; printf "Build host\n"; uname -a' \
+          ./scripts/run-docker.sh bash -euo pipefail -c \
+            'printf "NDK source.properties\n"; cat "$HOME/lib/android-ndk-r30/source.properties"; printf "NDK target clang\n"; "$HOME/lib/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version; printf "Host clang\n"; /usr/lib/llvm-21/bin/clang --version; printf "Build host\n"; uname -a' \
             > ../artifacts/toolchain.txt
       - name: Bundle target dependency closure as unsigned candidate
         run: |
