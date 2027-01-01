@@ -23,7 +23,7 @@ on:
       application:
         description: Baked application identity (never interchangeable)
         type: choice
-        options: [release, ci]
+        options: [release, ci, all]
         default: release
         required: true
       builder_digest:
@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-26.04
     outputs:
       arches: ${{ steps.plan.outputs.arches }}
-      application_id: ${{ steps.plan.outputs.application_id }}
+      application_ids: ${{ steps.plan.outputs.application_ids }}
     steps:
       - id: plan
         env:
@@ -54,10 +54,13 @@ jobs:
           supported = ['aarch64', 'arm', 'x86_64', 'i686']
           selected = os.environ['ARCH']
           assert selected == 'all' or selected in supported
-          app = {'release': 'io.github.masgzy.nekoport', 'ci': 'io.github.masgzy.nekoport.ci'}[os.environ['APP']]
+          applications = {'release': 'io.github.masgzy.nekoport', 'ci': 'io.github.masgzy.nekoport.ci'}
+          app = os.environ['APP']
+          assert app == 'all' or app in applications
+          app_ids = list(applications.values()) if app == 'all' else [applications[app]]
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('arches=' + json.dumps(supported if selected == 'all' else [selected]) + '\n')
-              f.write('application_id=' + app + '\n')
+              f.write('application_ids=' + json.dumps(app_ids) + '\n')
           PY
 
   candidate:
@@ -68,12 +71,13 @@ jobs:
       fail-fast: false
       matrix:
         arch: ${{ fromJSON(needs.plan.outputs.arches) }}
+        application_id: ${{ fromJSON(needs.plan.outputs.application_ids) }}
     env:
-      APPLICATION_ID: ${{ needs.plan.outputs.application_id }}
+      APPLICATION_ID: ${{ matrix.application_id }}
       ARCH: ${{ matrix.arch }}
       BUILDER_DIGEST: ${{ inputs.builder_digest }}
       TERMUX_BUILDER_IMAGE_NAME: ghcr.io/termux/package-builder@${{ inputs.builder_digest }}
-      CONTAINER_NAME: nekoport-native-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
+      CONTAINER_NAME: nekoport-native-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.application_id }}-${{ matrix.arch }}
       TERMUX_INSTALL_DEPS: 'false'
       TERMUX_DOCKER_EXEC_EXTRA_ARGS: --env TERMUX_INSTALL_DEPS=false
     steps:
@@ -124,7 +128,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: native-candidate-${{ needs.plan.outputs.application_id }}-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: native-candidate-${{ matrix.application_id }}-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/
           retention-days: 14
           if-no-files-found: error

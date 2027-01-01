@@ -47,7 +47,8 @@ GitHub Actions 的 **Native runtime candidates (manual only)** 中选择 app/ABI
 
 新工作流尚未进入默认分支时，GitHub 不会登记其独立手动启动入口。无需合并即可
 通过已有 **CI** 工作流选择测试分支，并显式填写 `native_builder_digest` 启动同一
-候选工作流；此入口固定 `ci` appId 和 `aarch64`，跳过 APK 构建、不传递任何 secrets。
+候选工作流；`native_application` 和 `native_architecture` 默认 `ci` / `aarch64`，
+均可显式选择 `all` 来构建两种包名 × 四 ABI 的独立矩阵，跳过 APK 构建、不传递任何 secrets。
 该字段留空时仍是原来的 APK CI；push/PR 不会触发原生实编。
 
 工作流只拥有 `contents: read`，仅上传 Actions artifacts，不 publish Release、

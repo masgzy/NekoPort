@@ -7,16 +7,28 @@ on:
   workflow_dispatch:
     inputs:
       native_builder_digest:
-        description: 'Optional: exact official builder sha256 digest to build an aarch64 CI runtime candidate instead of APKs'
+        description: 'Optional: exact official builder sha256 digest to build native candidates instead of APKs'
         type: string
         default: ''
+        required: false
+      native_architecture:
+        description: Native candidate architecture (only used with native_builder_digest)
+        type: choice
+        options: [aarch64, arm, x86_64, i686, all]
+        default: aarch64
+        required: false
+      native_application:
+        description: Baked application identity (all builds separate, never interchangeable)
+        type: choice
+        options: [ci, release, all]
+        default: ci
         required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ inputs.native_application || 'apk' }}-${{ inputs.native_architecture || 'default' }}
   cancel-in-progress: true
 
 jobs:
@@ -24,8 +36,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.native_builder_digest != ''
     uses: ./.github/workflows/native-runtime.yml
     with:
-      architecture: aarch64
-      application: ci
+      architecture: ${{ inputs.native_architecture || 'aarch64' }}
+      application: ${{ inputs.native_application || 'ci' }}
       builder_digest: ${{ inputs.native_builder_digest }}
 
   build:
