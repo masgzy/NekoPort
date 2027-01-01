@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 import sys
@@ -93,6 +94,49 @@ class NativeTests(unittest.TestCase):
         self.assertTrue(prepare.DIGEST.fullmatch("sha256:" + "a" * 64))
         self.assertFalse(prepare.DIGEST.fullmatch("latest"))
         self.assertFalse(prepare.DIGEST.fullmatch("sha256:" + "a" * 63))
+
+    def test_ca_store_patch_exact_context_and_shell(self):
+        original = '\tmkdir -p $CERTDIR\n'
+        patched = prepare.patch_ca_store(original)
+        for invalid in ["missing", original * 2, patched]:
+            with self.assertRaises(ValueError):
+                prepare.patch_ca_store(invalid)
+        store = self.root / "directory with spaces"
+        subprocess.run(["bash", "-euc", 'CERTDIR="$1"\n' + patched, "fixture", str(store)], check=True)
+        self.assertEqual((store / "certs/.nekoport-empty-store").read_bytes(), b"")
+
+    def test_ca_directory_marker_preserves_strict_links(self):
+        lighttpd = bundle.read_deb(make_deb(self.root))
+        pem = b"fixture PEM trust store\n"
+        ca = bundle.read_deb(make_deb(self.root, name="ca-certificates", entries={
+            BAKED + "/etc/tls/cert.pem": pem,
+            BAKED + "/share/doc/ca-certificates/copyright": b"CA license"}))
+        openssl = bundle.read_deb(make_deb(self.root, name="openssl3", entries={
+            BAKED + "/etc/tls-3/certs": bundle.Entry("sym", link="../tls/certs"),
+            BAKED + "/etc/tls-3/cert.pem": bundle.Entry("sym", link="../tls/cert.pem"),
+            BAKED + "/share/doc/openssl3/copyright": b"OpenSSL license"}))
+        packages = {p.name: p for p in [lighttpd, ca, openssl]}
+        closure = list(packages)
+        with self.assertRaisesRegex(ValueError, "dangling payload link"):
+            bundle.collect_runtime(packages, closure, PREFIX, self.root)
+        marker = "etc/tls/certs/.nekoport-empty-store"
+        ca.entries[BAKED + "/" + marker] = bundle.Entry("file", b"")
+        for explicit_directory in [False, True]:
+            if explicit_directory:
+                ca.entries[BAKED + "/etc/tls/certs"] = bundle.Entry("dir")
+            files, owned, _ = bundle.collect_runtime(packages, closure, PREFIX, self.root)
+            self.assertEqual(files[marker], b"")
+            self.assertIn(marker, owned["ca-certificates"])
+            self.assertEqual(files["etc/tls/cert.pem"], pem)
+            self.assertEqual(files["etc/tls-3/cert.pem"], pem)
+            archive = self.root / "ca.tar.gz"
+            bundle.write_tar(archive, {"prefix/" + p: data for p, data in files.items()})
+            with tarfile.open(archive) as tar:
+                self.assertTrue(tar.getmember("prefix/etc/tls/certs").isdir())
+                self.assertEqual(tar.getmember("prefix/" + marker).size, 0)
+                self.assertFalse(any("java/cacerts" in m.name for m in tar))
+        self.assertFalse(bundle.runtime_path("etc/tls/certs/other"))
+        self.assertFalse(bundle.runtime_path("etc/tls/certs/java/cacerts"))
 
     def test_paths(self):
         for path in ["/etc/passwd", "../a", "a/../b", "a//b", "a/./b", "a\\b", "a\x00b", "a\nb"]:

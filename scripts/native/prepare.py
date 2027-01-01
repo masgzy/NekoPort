@@ -22,6 +22,14 @@ def replace_once(text, old, new):
     return text.replace(old, new, 1)
 
 
+def patch_ca_store(text):
+    # Keep the hashed-certificate directory after the Java subpackage is split
+    # and upstream deletes empty directories. Do not change the PEM trust store.
+    return replace_once(text, '\tmkdir -p $CERTDIR\n',
+                        '\tmkdir -p "$CERTDIR/certs"\n'
+                        '\t: > "$CERTDIR/certs/.nekoport-empty-store"\n')
+
+
 def digest_tree(directory):
     """Hash paths and bytes of the audited recipe, including local sources/patches."""
     h = hashlib.sha256()
@@ -92,6 +100,8 @@ termux_get_repo_files() { termux_error_exit "NekoPort: target repository access 
 termux_download_deb_pac() { termux_error_exit "NekoPort: prebuilt target dependency forbidden"; }
 '''
     dependencies.write_text(patched)
+    ca_recipe = checkout / "packages/ca-certificates/build.sh"
+    ca_recipe.write_text(patch_ca_store(ca_recipe.read_text()))
     prefix = "/data/data/" + application_id + "/files/runtime/usr"
     provenance = {
         "schemaVersion": 1, "termuxCommit": actual, "applicationId": application_id,
@@ -105,7 +115,7 @@ termux_download_deb_pac() { termux_error_exit "NekoPort: prebuilt target depende
         "source": component,
         "upstreamUrl": "https://github.com/termux/termux-packages/tree/" + actual,
         "patchedFilesSha256": {str(p.relative_to(checkout)): hashlib.sha256(p.read_bytes()).hexdigest()
-                               for p in [props, dependencies]},
+                               for p in [props, dependencies, ca_recipe]},
     }
     # Read properties from the right file (not the dependency script).
     provenance["toolchainProperties"] = {line.split("=", 1)[0]: line for line in props.read_text().splitlines()

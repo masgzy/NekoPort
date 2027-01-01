@@ -229,7 +229,8 @@ def runtime_path(relative):
     return (relative == "bin/lighttpd" or
             (relative.startswith("lib/") and re.search(r"\.so(?:\.[0-9]+)*$", relative) is not None) or
             relative.startswith("etc/lighttpd/") or
-            relative in {"etc/tls/cert.pem", "etc/tls/openssl.cnf", "etc/tls-3/cert.pem", "etc/tls-3/openssl.cnf"} or
+            relative in {"etc/tls/cert.pem", "etc/tls/openssl.cnf", "etc/tls-3/cert.pem", "etc/tls-3/openssl.cnf",
+                         "etc/tls/certs/.nekoport-empty-store"} or
             relative.startswith("share/LICENSES/") or
             (relative.startswith("share/doc/") and
              re.search(r"(?:copyright|licen[cs]e|copying|notice)", PurePosixPath(relative).name, re.I) is not None))

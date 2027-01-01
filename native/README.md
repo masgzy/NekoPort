@@ -67,9 +67,12 @@ producer 从**本次新构建**的 `.deb` 控制字段解析 Depends 与 Pre-Dep
 选中运行时的软/硬链接在内存安全解引用为普通文件；逃逸、循环、悬空目标
 （尤其许可证）失败。未选中的开发文件不会随包分发，但选中依赖包内所有链接
 也必须有合法目标；目录链接可解析到真实目录（含空目录），不会保留tar链接。
-**已知未实测风险**：官方 openssl3 的 `etc/tls-3/certs` 指向 `../tls/certs`，
-而 CA 的 Java keystore 是单独子包；若主依赖闭包没有目标目录则打包必须失败。
-此时应审核上游实际产物并显式修复配方/产品需求，不能偷偷加Java子包或忽略悬空。
+首轮[原生 CI](https://github.com/masgzy/NekoPort/actions/runs/53098916298)已编译成功，
+但打包因官方 openssl3 的 `etc/tls-3/certs` 指向缺失的 `../tls/certs` 而失败：
+CA Java keystore 拆成独立子包后，上游会删除空目录。产品配方精确补入零字节
+`etc/tls/certs/.nekoport-empty-store`，保留目录，不改变 PEM CA bundle、不加入
+Java 子包、不忽略悬空链接。仅该 marker 新增到运行时路径白名单；修改后的 CA
+配方摘要写入 `patchedFilesSha256`，全文随 source-recipes 保留。
 官方通用许可证链接可从同一固定 checkout 的 `termux-licenses/LICENSES`
 补齐正文并记录哈希，不暗中从目标 repo 下载包。
 tar.gz 根只有 `bundle.json` 和 `prefix/`，内部仅目录/普通文件，不含链接、
@@ -105,7 +108,8 @@ python3 -m unittest discover -s scripts/native -p 'test_native.py' -v
 ```
 
 需要 Python 3.10+ 和 `dpkg --compare-versions`。fixture 测试不访问网络、不需要
-Docker/NDK，不会执行 native 程序。本机尚未执行 native 编译或远程 workflow。
+Docker/NDK，不会执行 native 程序。本机未执行 native 编译；远程已实际执行上述
+首轮 ci/aarch64 构建，打包失败，尚不能视为已取得候选包或完成真机验证。
 
 跨语言契约测试使用真实 producer 输出（仍是人工构造的 ELF fixture，不是编译结果）：
 
