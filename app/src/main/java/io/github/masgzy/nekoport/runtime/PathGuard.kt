@@ -62,16 +62,20 @@ object PathGuard {
      * Belt-and-suspenders pre-start check for a config file: regex-rewrites
      * any Termux prefix to the NekoPort equivalent (writing the file back),
      * then full-text-matches for leftovers. Returns null when the file is
-     * safe, or a readable failure reason when Termux references survive the
-     * rewrite (only possible for obfuscated spellings) - the caller must
-     * refuse to start the server in that case.
+     * safe, or a readable failure reason when the file cannot be read or
+     * rewritten, or Termux references survive - the caller must refuse to
+     * start the server in that case.
      */
     fun sanitizeAndVerify(conf: File, prefix: String, runtimeRoot: String): String? {
-        val text = runCatching { conf.readText() }.getOrElse { return null } // unreadable: let the server fail on its own
+        val text = runCatching { conf.readText() }.getOrElse {
+            return "cannot read config ${conf.name}: ${it.message}"
+        }
         if (!containsTermuxReference(text)) return null
         val (rewritten, count) = sanitize(text, prefix, runtimeRoot)
         if (count > 0) {
-            runCatching { conf.writeText(rewritten) }
+            runCatching { conf.writeText(rewritten) }.getOrElse {
+                return "cannot rewrite config ${conf.name}: ${it.message}"
+            }
             AppLog.w(
                 TAG,
                 "rewrote $count Termux path(s) in ${conf.name}: ${firstTermuxLine(text) ?: ""}",

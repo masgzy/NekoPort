@@ -140,4 +140,8 @@ dependencies {
     implementation(libs.commons.compress)
     implementation(libs.xz)
     implementation(libs.zstd)
+
+    testImplementation("junit:junit:4.13.2")
+    // Mockito 5 uses inline mocking by default and supports the CI Java 21 runtime.
+    testImplementation("org.mockito:mockito-core:5.15.2")
 }

@@ -66,10 +66,10 @@ object ConfigWriter {
     fun effectiveConf(context: Context, auto: File): File {
         val user = File(auto.parentFile, auto.name.removeSuffix(".auto"))
         val chosen = if (user.exists()) user else auto
-        runCatching {
-            val prefix = TermuxRuntime.prefixDir(context)
-            val root = TermuxRuntime.runtimeRoot(context)
-            PathGuard.sanitizeAndVerify(chosen, prefix.canonicalPath, root.canonicalPath)
+        val prefix = TermuxRuntime.prefixDir(context)
+        val root = TermuxRuntime.runtimeRoot(context)
+        PathGuard.sanitizeAndVerify(chosen, prefix.canonicalPath, root.canonicalPath)?.let { reason ->
+            throw IllegalStateException(reason)
         }
         return chosen
     }
@@ -130,6 +130,21 @@ object ConfigWriter {
         Engine.NGINX -> writeNginxConf(context, site, docroot, localOnly)
         Engine.APACHE -> writeHttpdConf(context, site, docroot, localOnly)
         Engine.LIGHTTPD -> writeLighttpdConf(context, site, docroot, localOnly)
+    }
+
+    /** Refresh defaults without overwriting the user's persistent override. */
+    fun writeEffectiveEngineConf(context: Context, site: SiteConfig, docroot: File, localOnly: Boolean = false): File {
+        val auto = writeEngineConf(context, site, docroot, localOnly)
+        // An arbitrary override can add listeners (including via includes).
+        // Until those can be verified, fail closed rather than silently bypass
+        // the global local-only switch or discard the user's configuration.
+        if (localOnly && engineConf(context, site.id, site.engine).exists()) {
+            throw IllegalStateException(
+                "local-only mode cannot verify custom config ${auto.name.removeSuffix(".auto")}; " +
+                    "restore the default site config before starting",
+            )
+        }
+        return effectiveConf(context, auto)
     }
 
     /** nginx's `index` directive takes SPACE-separated file names; a comma is
@@ -375,7 +390,8 @@ object ConfigWriter {
         val ext = phpExtensions(site)
         val php = if (site.enablePhp) {
             val hosts = safeTokens(site.phpExtensions).joinToString(",\n") { extName ->
-                "    \".${Regex.escape(extName)}\" => ((\"socket\" => \"${sock.canonicalPath}\"))"
+                // fastcgi.server keys are literal suffixes, not regular expressions.
+                "    \".$extName\" => ((\"socket\" => \"${sock.canonicalPath}\"))"
             }
             "\nfastcgi.server = (\n$hosts\n)\n"
         } else ""
@@ -394,7 +410,7 @@ object ConfigWriter {
 
         conf.writeText(
             BANNER +
-                "server.modules = (\"mod_accesslog\")\n" +
+                "server.modules = (\"mod_accesslog\"${if (site.enablePhp) ", \"mod_fastcgi\"" else ""})\n" +
                 "\n" +
                 "server.port = ${site.port}\n" +
                 "server.bind = \"${bindHost(localOnly)}\"\n" +

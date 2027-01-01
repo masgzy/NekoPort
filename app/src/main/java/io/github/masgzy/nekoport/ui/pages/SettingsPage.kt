@@ -46,6 +46,7 @@ import io.github.masgzy.nekoport.NekoApp
 import io.github.masgzy.nekoport.R
 import io.github.masgzy.nekoport.core.TermuxMirror
 import io.github.masgzy.nekoport.core.ThemeMode
+import io.github.masgzy.nekoport.runtime.NativeRuntime
 import io.github.masgzy.nekoport.runtime.RuntimePackage
 import io.github.masgzy.nekoport.runtime.TermuxRuntime
 import io.github.masgzy.nekoport.runtime.UpdateChecker
@@ -183,6 +184,9 @@ fun SettingsPage(contentPadding: PaddingValues) {
         // ---- Server runtime: every component managed individually ----
         item {
             NekoSmallTitle(text = stringResource(R.string.runtime_title))
+        }
+        item {
+            NativeRuntimeCard()
         }
         item {
             RuntimeComponentsCard()
@@ -415,6 +419,7 @@ private fun RuntimeComponentsCard() {
     val scope = rememberCoroutineScope()
 
     // progress text keyed by package name; busy = any operation running
+    val nativePresent = NativeRuntime.hasPresence(context)
     var progressFor by remember { mutableStateOf<Pair<String, String>?>(null) }
     var batchProgress by remember { mutableStateOf<String?>(null) }
     var errorText by remember { mutableStateOf<String?>(null) }
@@ -422,7 +427,11 @@ private fun RuntimeComponentsCard() {
     var confirmUninstallAll by remember { mutableStateOf(false) }
     var sizes by remember { mutableStateOf<Map<RuntimePackage, Long>>(emptyMap()) }
 
-    LaunchedEffect(state.runtime.installed, state.runtime.versions) {
+    LaunchedEffect(nativePresent, state.runtime.installed, state.runtime.versions) {
+        if (nativePresent) {
+            sizes = emptyMap()
+            return@LaunchedEffect
+        }
         // packageSize parses installed.json per package and stats every recorded
         // file (thousands of stats on a full runtime) - that used to run on the
         // MAIN thread inside LaunchedEffect and froze the settings tab.
@@ -472,6 +481,14 @@ private fun RuntimeComponentsCard() {
     }
 
     Card {
+        if (nativePresent) {
+            Text(
+                text = stringResource(R.string.native_runtime_source),
+                color = colorScheme.onSurfaceVariantSummary,
+                style = MiuixTheme.textStyles.subtitle,
+                modifier = Modifier.padding(16.dp),
+            )
+        }
         // Batch actions as compact icon+label tools on the right - three or
         // four Chinese characters as plain buttons felt more awkward here
         // than centered buttons, so each action is a small icon with a tiny
@@ -483,30 +500,33 @@ private fun RuntimeComponentsCard() {
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BatchAction(
-                icon = { Icon(MiuixIcons.Download, contentDescription = null, tint = colorScheme.onSurface) },
-                label = stringResource(R.string.runtime_batch_install),
-                tint = colorScheme.onSurface,
-                enabled = progressFor == null,
-                onClick = { scope.launch { runInstall(null, force = false, progressKey = "__all__") } },
-            )
-            BatchAction(
-                icon = { Icon(MiuixIcons.Search, contentDescription = null, tint = colorScheme.onSurface) },
-                label = stringResource(R.string.runtime_batch_check),
-                tint = colorScheme.onSurface,
-                enabled = progressFor == null && !updateState.checking,
-                onClick = {
-                    scope.launch { UpdateChecker.check(context, config.settings.repoMirror, force = true) }
-                },
-            )
+            if (!nativePresent) {
+                BatchAction(
+                    icon = { Icon(MiuixIcons.Download, contentDescription = null, tint = colorScheme.onSurface) },
+                    label = stringResource(R.string.runtime_batch_install),
+                    tint = colorScheme.onSurface,
+                    enabled = progressFor == null,
+                    onClick = { scope.launch { runInstall(null, force = false, progressKey = "__all__") } },
+                )
+                BatchAction(
+                    icon = { Icon(MiuixIcons.Search, contentDescription = null, tint = colorScheme.onSurface) },
+                    label = stringResource(R.string.runtime_batch_check),
+                    tint = colorScheme.onSurface,
+                    enabled = progressFor == null && !updateState.checking,
+                    onClick = {
+                        scope.launch { UpdateChecker.check(context, config.settings.repoMirror, force = true) }
+                    },
+                )
+            }
             BatchAction(
                 icon = { Icon(MiuixIcons.Delete, contentDescription = null, tint = UninstallRed) },
                 label = stringResource(R.string.runtime_batch_uninstall),
                 tint = UninstallRed,
-                enabled = progressFor == null && state.runtime.installed,
+                enabled = progressFor == null && (nativePresent || state.runtime.hasPackages),
                 onClick = { confirmUninstallAll = true },
             )
         }
+        if (!nativePresent) {
         // Visible progress for batch installs and update checks.
         when {
             progressFor?.first == "__all__" -> batchProgress?.let {
@@ -600,6 +620,7 @@ private fun RuntimeComponentsCard() {
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
+        }
         errorText?.let {
             CopyableText(
                 text = stringResource(R.string.runtime_install_failed, it),
@@ -663,8 +684,7 @@ private fun RuntimeComponentsCard() {
                         scope.launch {
                             progressFor = "__all__" to context.getString(R.string.runtime_uninstalling)
                             val outcome = runCatching {
-                                manager.stopAll(userInitiated = true)
-                                TermuxRuntime.uninstall(context)
+                                manager.uninstallRuntime()
                             }
                             outcome.fold(
                                 onSuccess = { errorText = null },

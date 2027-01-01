@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Prepare a disposable, pinned Termux checkout. Never build or publish here."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+SHA = re.compile(r"[0-9a-f]{64}\Z")
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
+
+
+def fail(message):
+    raise ValueError(message)
+
+
+def replace_once(text, old, new):
+    if text.count(old) != 1:
+        fail("pinned upstream context changed: " + old)
+    return text.replace(old, new, 1)
+
+
+def digest_tree(directory):
+    """Hash paths and bytes of the audited recipe, including local sources/patches."""
+    h = hashlib.sha256()
+    for path in sorted(directory.rglob("*")):
+        if path.is_symlink():
+            fail("recipe symlink not supported")
+        if path.is_file():
+            data = path.read_bytes()
+            h.update(path.relative_to(directory).as_posix().encode() + b"\0")
+            h.update(str(len(data)).encode() + b"\0" + data)
+    return h.hexdigest()
+
+
+def prepare(checkout, recipes, application_id, arch, image_digest, output):
+    if application_id not in recipes["applicationIds"]:
+        fail("unsupported applicationId")
+    if arch not in recipes["architectures"] or not DIGEST.fullmatch(image_digest):
+        fail("unsupported architecture or non-pinned builder digest")
+    actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=checkout, text=True).strip()
+    if actual != recipes["termuxCommit"]:
+        fail("Termux checkout commit mismatch")
+    if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=checkout):
+        fail("Termux tracked tree must be pristine")
+    recipe = checkout / "packages/lighttpd/build.sh"
+    text = recipe.read_text()
+    component = recipes["components"]["lighttpd"]
+    for expected in ['TERMUX_PKG_VERSION="' + component["upstreamVersion"] + '"',
+                     'TERMUX_PKG_REVISION=1', 'TERMUX_PKG_SHA256=' + component["sourceSha256"]]:
+        if expected not in text.splitlines():
+            fail("lighttpd source/version pin mismatch")
+    recipe_sha = digest_tree(recipe.parent)
+    env = dict(os.environ, TERMUX_ARCH=arch, TERMUX_ON_DEVICE_BUILD="false")
+    order = subprocess.check_output(
+        ["python3", "scripts/buildorder.py", "packages/lighttpd", "packages", "root-packages", "x11-packages"],
+        cwd=checkout, env=env, text=True)
+    names = {"lighttpd"}
+    for line in order.splitlines():
+        fields = line.split()
+        if len(fields) != 2 or not fields[1].startswith("packages/"):
+            fail("unsupported source dependency: " + line)
+        names.add(fields[0])
+    # Audit boundary: adding a recipe requires reviewing its complete source path.
+    audited = {"lighttpd", "libandroid-glob", "libandroid-spawn", "libbz2", "libcrypt", "libc++",
+               "openssl", "openssl3", "pcre2", "zlib", "ca-certificates"}
+    unsupported = names - audited
+    if unsupported:
+        fail("unreviewed source dependency: " + ", ".join(sorted(unsupported)))
+    # Only this explicitly recorded target runtime may be supplied by the NDK.
+    ndk_recipe = (checkout / "packages/libc++/build.sh").read_text()
+    if 'TERMUX_PKG_VERSION=30' not in ndk_recipe.splitlines() or (
+            'TERMUX_PKG_SHA256=' + recipes["toolchainRuntimeExceptions"]["libc++"]["sha256"]
+            not in ndk_recipe.splitlines()):
+        fail("NDK libc++ exception pin changed")
+    props = checkout / "scripts/properties.sh"
+    patched = replace_once(props.read_text(), 'TERMUX_APP__PACKAGE_NAME="com.termux"',
+                           'TERMUX_APP__PACKAGE_NAME="' + application_id + '"')
+    patched = replace_once(patched, 'TERMUX__ROOTFS_SUBDIR="files"', 'TERMUX__ROOTFS_SUBDIR="files/runtime"')
+    props.write_text(patched)
+    dependencies = checkout / "scripts/build/termux_step_get_dependencies.sh"
+    patched = replace_once(dependencies.read_text(), "termux_step_get_dependencies() {\n",
+                           'termux_step_get_dependencies() {\n'
+                           '\t[[ "$TERMUX_INSTALL_DEPS" == "false" ]] || termux_error_exit "NekoPort: prebuilt target dependencies forbidden"\n')
+    # These overrides are sourced after the original downloader definitions. Both
+    # normal repo installation and the circular-dependency fallback fail closed.
+    patched += '''\n# NekoPort source-only guard: do not fetch/extract any target package archive.
+termux_download_repo_file() { termux_error_exit "NekoPort: target repository access forbidden"; }
+termux_get_repo_files() { termux_error_exit "NekoPort: target repository access forbidden"; }
+termux_download_deb_pac() { termux_error_exit "NekoPort: prebuilt target dependency forbidden"; }
+'''
+    dependencies.write_text(patched)
+    prefix = "/data/data/" + application_id + "/files/runtime/usr"
+    provenance = {
+        "schemaVersion": 1, "termuxCommit": actual, "applicationId": application_id,
+        "arch": arch, "prefix": prefix, "recipeSha256": recipe_sha,
+        "builderImage": recipes["builderImage"] + "@" + image_digest,
+        "sourcePackages": sorted(names - {"libc++"}),
+        "toolchainRuntimeExceptions": recipes["toolchainRuntimeExceptions"],
+        "targetRepositoryPackagesAllowed": False,
+        "verification": "candidate", "deviceTested": False,
+        "reproducibilityClaim": False,
+        "source": component,
+        "upstreamUrl": "https://github.com/termux/termux-packages/tree/" + actual,
+        "patchedFilesSha256": {str(p.relative_to(checkout)): hashlib.sha256(p.read_bytes()).hexdigest()
+                               for p in [props, dependencies]},
+    }
+    # Read properties from the right file (not the dependency script).
+    provenance["toolchainProperties"] = {line.split("=", 1)[0]: line for line in props.read_text().splitlines()
+        if any(key in line for key in ["TERMUX_NDK_VERSION_NUM:=", "TERMUX_NDK_REVISION:=", "TERMUX_HOST_LLVM_MAJOR_VERSION:="])}
+    output.mkdir(parents=True, exist_ok=True)
+    (output / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
+    (output / "buildorder.txt").write_text(order)
+    (output / "SOURCE-OFFER.txt").write_text(
+        "Candidate only. Exact Termux recipes/local sources/patches are included in source-recipes.tar.gz.\n"
+        "Complete upstream build system: " + provenance["upstreamUrl"] + "\n"
+        "Each recipe records its upstream source URL, SHA256 and license.\n"
+        "No device verification or reproducible-build guarantee.\n")
+    return provenance
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--checkout", type=Path, required=True)
+    parser.add_argument("--recipes", type=Path, required=True)
+    parser.add_argument("--application-id", required=True)
+    parser.add_argument("--arch", required=True)
+    parser.add_argument("--builder-digest", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    prepare(args.checkout.resolve(), json.loads(args.recipes.read_text()), args.application_id,
+            args.arch, args.builder_digest, args.output)
+
+
+if __name__ == "__main__":
+    main()

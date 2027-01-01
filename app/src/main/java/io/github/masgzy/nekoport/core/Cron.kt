@@ -135,7 +135,8 @@ object CronParser {
         val values = mutableSetOf<Int>()
         for (part in field.split(',')) {
             if (part.isEmpty()) return null
-            val (rangePart, step) = if (part.contains('/')) {
+            val hasStep = part.contains('/')
+            val (rangePart, step) = if (hasStep) {
                 val idx = part.indexOf('/')
                 val stepText = part.substring(idx + 1)
                 val step = stepText.toIntOrNull() ?: return null
@@ -155,14 +156,16 @@ object CronParser {
                 val v = resolveValue(rangePart, min, max, names) ?: return null
                 // A single value with a step means "start at v, step to max"
                 // (vixie-cron semantics): "0/30" fires at :00 and :30, not
-                // only at :00. Previously this produced just {v}.
-                v to max
+                // only at :00. Without a step, keep the single value.
+                v to if (hasStep) max else v
             }
             var v = resolved.first
             if (resolved.first > resolved.second) return null
             while (v <= resolved.second) {
                 if (v < min || v > max) return null
                 values.add(v)
+                // Stop before adding a step that exceeds the range or could overflow.
+                if (step > resolved.second - v) break
                 v += step
             }
         }

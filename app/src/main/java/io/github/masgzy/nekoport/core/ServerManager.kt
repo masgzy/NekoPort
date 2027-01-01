@@ -15,7 +15,6 @@ import io.github.masgzy.nekoport.core.CronConfig
 import io.github.masgzy.nekoport.core.CronScheduler
 import io.github.masgzy.nekoport.runtime.ConfigWriter
 import io.github.masgzy.nekoport.runtime.MariaDbController
-import io.github.masgzy.nekoport.runtime.PathGuard
 import io.github.masgzy.nekoport.runtime.ProcessController
 import io.github.masgzy.nekoport.runtime.RuntimePackage
 import io.github.masgzy.nekoport.runtime.TermuxRuntime
@@ -46,6 +45,7 @@ data class RuntimeStatus(
     val installed: Boolean,
     val versions: Map<RuntimePackage, String> = emptyMap(),
     val busy: Boolean = false,
+    val hasPackages: Boolean = installed,
 )
 
 data class ManagerState(
@@ -217,7 +217,7 @@ class ServerManager private constructor(private val context: Context) {
         val installed = TermuxRuntime.isInstalled(context)
         val versions = TermuxRuntime.status(context)
         _state.value = _state.value.copy(
-            runtime = RuntimeStatus(installed, versions, busy),
+            runtime = RuntimeStatus(installed, versions, busy, TermuxRuntime.hasInstalledPackages(context)),
         )
     }
 
@@ -299,6 +299,45 @@ class ServerManager private constructor(private val context: Context) {
         scope.launch { runCatching { startAll() } }
     }
 
+    internal suspend fun uninstallRuntime() = startAllMutex.withLock {
+        withContext(Dispatchers.IO) {
+            userStoppedServices = true
+            ProcessController.stopAll()
+            phpFpmSignature = ""
+            ftpSignature = ""
+            siteSignatures.clear()
+            try {
+                check(TermuxRuntime.uninstall(context)) { "Cannot completely remove runtime files" }
+            } finally {
+                refreshRuntimeStatus()
+                publish()
+            }
+        }
+    }
+
+    /** Install only an authenticated first-party bundle while lifecycle starts are excluded. */
+    internal suspend fun installNativeRuntime(
+        archive: File,
+        release: io.github.masgzy.nekoport.runtime.NativeRelease,
+    ) {
+        io.github.masgzy.nekoport.runtime.NativeRepository.requireAuthorized(context, release)
+        startAllMutex.withLock {
+            withContext(Dispatchers.IO) {
+                userStoppedServices = true
+                ProcessController.stopAll()
+                phpFpmSignature = ""
+                ftpSignature = ""
+                siteSignatures.clear()
+                try {
+                    io.github.masgzy.nekoport.runtime.NativeRuntime.install(context, archive, release)
+                } finally {
+                    refreshRuntimeStatus()
+                    publish()
+                }
+            }
+        }
+    }
+
     suspend fun startAll() = startAllMutex.withLock {
         ensureRuntimeHealthy()
         if (!TermuxRuntime.isInstalled(context)) {
@@ -354,7 +393,7 @@ class ServerManager private constructor(private val context: Context) {
     private suspend fun startSiteInternal(site: SiteConfig) = withContext(Dispatchers.IO) {
         userStoppedSites.remove(site.id)
         ensureRuntimeHealthy()
-        if (!TermuxRuntime.isInstalled(context)) {
+        if (!TermuxRuntime.canServe(context, site.engine, site.enablePhp)) {
             setSiteStatus(site.id, context.getString(R.string.site_status_no_runtime))
             return@withContext
         }
@@ -370,25 +409,7 @@ class ServerManager private constructor(private val context: Context) {
         try {
             if (site.enablePhp) ensurePhpFpm()
             val localOnly = _config.value.settings.localOnly
-            val conf: File = when (site.engine) {
-                Engine.NGINX -> ConfigWriter.writeNginxConf(context, site, dir, localOnly)
-                Engine.APACHE -> ConfigWriter.writeHttpdConf(context, site, dir, localOnly)
-                Engine.LIGHTTPD -> ConfigWriter.writeLighttpdConf(context, site, dir, localOnly)
-            }
-            // Guard rail: a user-restored/pasted config can reference the
-            // Termux sandbox (the #1 "did not open port: Permission denied"
-            // cause). Regex-rewrite known prefixes; refuse to start on any
-            // leftover instead of crashing the engine with EACCES.
-            PathGuard.sanitizeAndVerify(
-                conf,
-                TermuxRuntime.prefixDir(context).canonicalPath,
-                TermuxRuntime.runtimeRoot(context).canonicalPath,
-            )?.let { reason ->
-                AppLog.e("Manager", "site '${site.name}': $reason")
-                setSiteStatus(site.id, reason)
-                publish()
-                return@withContext
-            }
+            val conf = ConfigWriter.writeEffectiveEngineConf(context, site, dir, localOnly)
             val key = "site-${site.id}-${site.engine.id}"
             val launchLog = File(TermuxRuntime.logsDir(context), "$key-launch.log")
             when (site.engine) {
@@ -517,7 +538,7 @@ class ServerManager private constructor(private val context: Context) {
 
     private suspend fun startFtpInternal() = withContext(Dispatchers.IO) {
         ensureRuntimeHealthy()
-        if (!TermuxRuntime.isInstalled(context)) {
+        if (!TermuxRuntime.isPackageInstalled(context, RuntimePackage.PURE_FTPD)) {
             _state.value = _state.value.copy(
                 ftpRunning = false,
                 ftpStatusText = context.getString(R.string.site_status_no_runtime),
@@ -593,12 +614,12 @@ class ServerManager private constructor(private val context: Context) {
                 }.getOrDefault(emptyList())
                 for (name in existing) {
                     if (name in wanted) continue
-                    val (out, rc) = runPurePw(
+                    val (_, rc) = runPurePw(
                         purePw, listOf("userdel", name, "-f", passwdFile.canonicalPath),
                         null,
                     )
                     if (rc != 0) {
-                        AppLog.w("Manager", "pure-pw userdel $name rc=$rc: $out")
+                        AppLog.w("Manager", "pure-pw userdel $name rc=$rc")
                     } else {
                         AppLog.i("Manager", "pure-pw removed stale FTP account '$name'")
                     }
@@ -622,29 +643,17 @@ class ServerManager private constructor(private val context: Context) {
                     requested
                 }
                 val homeDir = File(home).apply { mkdirs() }
-                val (out, rc) = runPurePw(
-                    purePw, listOf(
-                        "useradd", name,
-                        "-u", uid, "-g", uid, "-d", homeDir.canonicalPath,
-                        "-f", passwdFile.canonicalPath,
-                    ),
-                    account.password,
-                )
-                if (rc != 0) {
-                    AppLog.w("Manager", "pure-pw useradd $name rc=$rc: $out")
-                    // useradd fails if the user exists; try passwd update, then mkdb.
-                    val (out2, rc2) = runPurePw(
-                        purePw, listOf("passwd", name, "-f", passwdFile.canonicalPath),
-                        account.password,
-                    )
-                    if (rc2 != 0) throw Exception("pure-pw passwd $name rc=$rc2: $out2")
+                io.github.masgzy.nekoport.runtime.FtpUserUpdater.update(
+                    name, uid, homeDir.canonicalPath, passwdFile.canonicalPath, account.password,
+                ) { args, password ->
+                    runPurePw(purePw, args, password).second
                 }
             }
-            val (mkdbOut, mkdbRc) = runPurePw(
+            val (_, mkdbRc) = runPurePw(
                 purePw, listOf("mkdb", pdbFile.canonicalPath, "-f", passwdFile.canonicalPath),
                 null,
             )
-            if (mkdbRc != 0) throw Exception("pure-pw mkdb rc=$mkdbRc: $mkdbOut")
+            if (mkdbRc != 0) throw Exception("pure-pw mkdb rc=$mkdbRc")
         }.onFailure {
             AppLog.e("Manager", "FTP user setup failed: ${it.message}")
             throw it
@@ -685,7 +694,8 @@ class ServerManager private constructor(private val context: Context) {
         }
         pump.join(1000)
         val text = synchronized(output) { output.toString() }
-        AppLog.i("Manager", "pure-pw ${args.firstOrNull()} rc=${p.exitValue()}${if (text.isNotBlank()) ": ${text.trim().take(400)}" else ""}")
+        // Do not log raw tool output: malformed database lines can contain credential hashes.
+        AppLog.i("Manager", "pure-pw ${args.firstOrNull()} rc=${p.exitValue()}")
         return text to p.exitValue()
     }
 

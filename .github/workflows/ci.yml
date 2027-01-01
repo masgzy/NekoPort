@@ -27,7 +27,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Test offline native producer and prepare contract fixture (no native build)
+        run: |
+          python3 -m unittest discover -s scripts/native -p 'test_native.py' -v
+          python3 scripts/native/test_native.py --write-smoke-fixture "$RUNNER_TEMP/native-contract-fixture"
       - name: Unit tests
+        env:
+          NEKOPORT_NATIVE_FIXTURE: ${{ runner.temp }}/native-contract-fixture
         run: ./gradlew :app:testDebugUnitTest --no-daemon
       - name: Build Debug APKs
         run: ./gradlew :app:assembleDebug --no-daemon

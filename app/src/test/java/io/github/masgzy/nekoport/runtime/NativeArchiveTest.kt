@@ -1,0 +1,234 @@
+package io.github.masgzy.nekoport.runtime
+
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
+import java.security.MessageDigest
+import java.util.zip.GZIPOutputStream
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarConstants
+import org.apache.commons.compress.archivers.tar.TarUtils
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class NativeArchiveTest {
+    @get:Rule val temporary = TemporaryFolder()
+    private val appId = "io.github.masgzy.nekoport"
+    private val json = Json { encodeDefaults = true }
+
+    private fun release(arch: String = "aarch64") = NativeRelease(
+        id = "lighttpd-test", component = "lighttpd", branch = "1.4", upstreamVersion = "1.4.80",
+        packageVersion = "1.4.80-1", applicationId = appId, arch = arch, minSdk = 26,
+        prefix = "/data/data/$appId/files/runtime/usr", termuxCommit = "a".repeat(40),
+        recipeSha256 = "b".repeat(64), supportStatus = "active", supportCheckedAt = "2027-01-01",
+        verification = "verified", verifiedAt = "2027-01-01T00:00:00Z",
+        archiveUrl = "https://github.com/masgzy/NekoPort/releases/download/runtime-test/test.tar.gz",
+        archiveSha256 = "c".repeat(64), archiveBytes = 1, unpackedBytes = 1,
+        components = mapOf("lighttpd" to "1.4.80-1"),
+    )
+
+    private fun bundle(release: NativeRelease = release(), files: List<String> = listOf("bin/lighttpd")) = NativeBundle(
+        releaseId = release.id, applicationId = release.applicationId, arch = release.arch, prefix = release.prefix,
+        termuxCommit = release.termuxCommit, recipeSha256 = release.recipeSha256, components = release.components,
+        packages = mapOf("lighttpd" to NativeBundlePackage(release.packageVersion, emptyList(), files)),
+    )
+
+    private fun elf(arch: String = "aarch64"): ByteArray {
+        val (klass, machine) = when (arch) {
+            "arm" -> 1 to 40
+            "aarch64" -> 2 to 183
+            "i686" -> 1 to 3
+            else -> 2 to 62
+        }
+        return ByteArray(if (klass == 1) 52 else 64).apply {
+            this[0] = 0x7f; this[1] = 'E'.code.toByte(); this[2] = 'L'.code.toByte(); this[3] = 'F'.code.toByte()
+            this[4] = klass.toByte(); this[5] = 1; this[6] = 1
+            this[18] = machine.toByte(); this[19] = (machine shr 8).toByte()
+        }
+    }
+
+    private data class Entry(
+        val name: String,
+        val data: ByteArray = byteArrayOf(),
+        val type: Byte = TarConstants.LF_NORMAL,
+        val declaredSize: Long = data.size.toLong(),
+    )
+
+    // Write raw names deliberately: archive writers can silently sanitize malicious paths.
+    private fun tar(entries: List<Entry>, tail: ByteArray = ByteArray(1024)): ByteArray =
+        ByteArrayOutputStream().apply {
+            for (entry in entries) {
+                val header = ByteArray(512)
+                TarArchiveEntry("placeholder").apply { size = entry.declaredSize }.writeEntryHeader(header)
+                header.fill(0, 0, 100)
+                entry.name.toByteArray().copyInto(header, 0)
+                header[156] = entry.type
+                header.fill(' '.code.toByte(), 148, 156)
+                TarUtils.formatCheckSumOctalBytes(TarUtils.computeCheckSum(header), header, 148, 8)
+                write(header)
+                write(entry.data)
+                val padding = (512 - entry.data.size % 512) % 512
+                write(ByteArray(padding))
+            }
+            write(tail)
+        }.toByteArray()
+
+    private fun entries(bundle: NativeBundle = bundle(), bytes: ByteArray = elf()) = listOf(
+        Entry("bundle.json", json.encodeToString(bundle).toByteArray()),
+        Entry("prefix/", type = TarConstants.LF_DIR),
+        Entry("prefix/bin/", type = TarConstants.LF_DIR),
+        Entry("prefix/bin/lighttpd", bytes),
+    )
+
+    private fun archive(raw: ByteArray): File = temporary.newFile().apply {
+        outputStream().use { file -> GZIPOutputStream(file).use { it.write(raw) } }
+    }
+
+    private fun authenticated(file: File, release: NativeRelease = release(), unpacked: Long = elf().size.toLong()): NativeRelease {
+        val hash = MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        return release.copy(archiveBytes = file.length(), archiveSha256 = hash, unpackedBytes = unpacked)
+    }
+
+    private fun destination() = File(temporary.root, "output")
+
+    private fun rejected(block: () -> Unit) {
+        try {
+            block()
+            fail("Expected archive rejection")
+        } catch (_: IllegalArgumentException) {
+            // Expected trust-boundary failure.
+        }
+    }
+
+    private fun rejectEntries(entries: List<Entry>, unpacked: Long = elf().size.toLong()) {
+        val archive = archive(tar(entries))
+        rejected { NativeArchive.extract(archive, destination(), authenticated(archive, unpacked = unpacked)) }
+        assertFalse("failed extraction must be removed", destination().exists())
+    }
+
+    @Test fun extractsAllArchitecturesWithoutExecutingAndMarksBinFilesExecutable() {
+        for (arch in listOf("arm", "aarch64", "i686", "x86_64")) {
+            val release = release(arch)
+            val binary = elf(arch)
+            val helper = "not an executable script".toByteArray()
+            val bundle = bundle(release, listOf("bin/lighttpd", "bin/helper", "share/test"))
+            val entries = entries(bundle, binary) + listOf(Entry("prefix/bin/helper", helper), Entry("prefix/share/test", byteArrayOf(7)))
+            val archive = archive(tar(entries))
+            val dest = File(temporary.root, arch)
+            assertEquals(bundle, NativeArchive.extract(archive, dest,
+                authenticated(archive, release, (binary.size + helper.size + 1).toLong())))
+            assertArrayEquals(binary, File(dest, "prefix/bin/lighttpd").readBytes())
+            assertTrue(File(dest, "prefix/bin/lighttpd").canExecute())
+            assertTrue(File(dest, "prefix/bin/helper").canExecute())
+        }
+    }
+
+    @Test fun exactArchiveHashAndByteCountsAreRequiredBeforeCreation() {
+        val archive = archive(tar(entries()))
+        val release = authenticated(archive)
+        for (bad in listOf(release.copy(archiveSha256 = "0".repeat(64)),
+            release.copy(archiveBytes = release.archiveBytes + 1), release.copy(archiveBytes = release.archiveBytes - 1),
+            release.copy(archiveBytes = 256L * 1024 * 1024 + 1),
+            release.copy(unpackedBytes = 1024L * 1024 * 1024 + 1))) {
+            rejected { NativeArchive.extract(archive, destination(), bad) }
+            assertFalse(destination().exists())
+        }
+    }
+
+    @Test fun unsafePathsAndUnexpectedRootsAreRejected() {
+        for (name in listOf("../escape", "/prefix/escape", "prefix/../escape", "prefix/./escape",
+            "prefix//escape", "prefix/a\\b", "prefix/a\nb", "other/file", "bundle.json/child")) {
+            rejectEntries(entries() + Entry(name))
+            assertFalse(File(temporary.root, "escape").exists())
+        }
+    }
+
+    @Test fun linksDevicesFifosSparseAndHiddenExtensionHeadersAreRejected() {
+        for (type in listOf('1', '2', '3', '4', '6', 'S', 'x', 'g', 'L', 'K')) {
+            rejectEntries(entries() + Entry("prefix/evil", type = type.code.toByte()))
+        }
+    }
+
+    @Test fun duplicateFilesDirectoriesAndBundleMetadataAreRejected() {
+        val good = entries()
+        rejectEntries(good + good[0])
+        rejectEntries(good + good[1])
+        rejectEntries(good + good.last())
+        rejectEntries(good + Entry("prefix/bin", type = TarConstants.LF_DIR))
+    }
+
+    @Test fun manifestMustEqualTheCompleteRegularFileSet() {
+        rejectEntries(entries() + Entry("prefix/unlisted", byteArrayOf(1)), elf().size + 1L)
+        rejectEntries(entries(bundle(files = listOf("bin/lighttpd", "missing")) ))
+        rejectEntries(entries().filterNot { it.name == "prefix/bin/lighttpd" })
+        rejectEntries(entries(bundle(files = listOf("not-lighttpd"))).dropLast(1) + Entry("prefix/not-lighttpd", elf()))
+    }
+
+    @Test fun bundleIdentityDependenciesAndMetadataLimitsAreEnforced() {
+        rejectEntries(entries(bundle().copy(releaseId = "different")))
+        val pkg = bundle().packages.getValue("lighttpd").copy(depends = listOf("missing (>= 1)"))
+        rejectEntries(entries(bundle().copy(packages = mapOf("lighttpd" to pkg))))
+        rejectEntries(entries().drop(1))
+        rejectEntries(listOf(Entry("bundle.json", ByteArray(2 * 1024 * 1024 + 1))) + entries().drop(1))
+        rejectEntries(listOf(Entry("bundle.json", "not json".toByteArray())) + entries().drop(1))
+    }
+
+    @Test fun unpackedBytesCountsOnlyPrefixFilesAndMustMatchExactly() {
+        rejectEntries(entries(), elf().size - 1L)
+        rejectEntries(entries(), elf().size + 1L)
+        rejectEntries(entries() + Entry("prefix/huge", declaredSize = 1024L * 1024 * 1024 + 1))
+    }
+
+    @Test fun elfMagicClassEndiannessMachineVersionAndTruncationAreChecked() {
+        for ((index, value) in listOf(0 to 0, 4 to 1, 5 to 2, 6 to 0, 18 to 62, 19 to 1)) {
+            val invalid = elf().apply { this[index] = value.toByte() }
+            rejectEntries(entries(bytes = invalid))
+        }
+        rejectEntries(entries(bytes = elf().copyOf(20)), 20)
+    }
+
+    @Test fun existingDestinationIsNeverModifiedOrDeleted() {
+        val dest = temporary.newFolder("output")
+        val sentinel = File(dest, "keep").apply { writeText("untouched") }
+        val archive = archive(tar(entries()))
+        rejected { NativeArchive.extract(archive, dest, authenticated(archive)) }
+        assertEquals("untouched", sentinel.readText())
+    }
+
+    @Test fun destinationSymlinkAndMissingParentAreRejectedWithoutTouchingOthers() {
+        val other = temporary.newFolder("other")
+        val sentinel = File(other, "keep").apply { writeText("untouched") }
+        val archive = archive(tar(entries()))
+        Files.createSymbolicLink(destination().toPath(), other.toPath())
+        rejected { NativeArchive.extract(archive, destination(), authenticated(archive)) }
+        assertTrue(Files.isSymbolicLink(destination().toPath()))
+        assertEquals("untouched", sentinel.readText())
+        val missingParent = File(temporary.root, "missing/child")
+        rejected { NativeArchive.extract(archive, missingParent, authenticated(archive)) }
+        assertFalse(missingParent.parentFile.exists())
+    }
+
+    @Test fun truncatedAndTrailingTarDataOrCorruptGzipAreRejectedAndCleaned() {
+        val valid = tar(entries())
+        val bad = listOf(valid.copyOf(valid.size - 1025), tar(entries(), ByteArray(1024) + byteArrayOf(1)))
+        for (raw in bad) {
+            val archive = archive(raw)
+            rejected { NativeArchive.extract(archive, destination(), authenticated(archive)) }
+            assertFalse(destination().exists())
+        }
+        val archive = archive(valid)
+        val bytes = archive.readBytes().apply { this[size - 8] = (this[size - 8].toInt() xor 1).toByte() }
+        archive.writeBytes(bytes)
+        rejected { NativeArchive.extract(archive, destination(), authenticated(archive)) }
+        assertFalse(destination().exists())
+    }
+}

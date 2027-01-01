@@ -1,0 +1,119 @@
+name: Native runtime candidates (manual only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      architecture:
+        description: Target architecture
+        type: choice
+        options: [all, aarch64, arm, x86_64, i686]
+        default: aarch64
+        required: true
+      application:
+        description: Baked application identity (never interchangeable)
+        type: choice
+        options: [release, ci]
+        default: release
+        required: true
+      builder_digest:
+        description: Audited official ghcr.io/termux/package-builder digest (sha256 + 64 lowercase hex)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-26.04
+    outputs:
+      arches: ${{ steps.plan.outputs.arches }}
+      application_id: ${{ steps.plan.outputs.application_id }}
+    steps:
+      - id: plan
+        env:
+          ARCH: ${{ inputs.architecture }}
+          APP: ${{ inputs.application }}
+          DIGEST: ${{ inputs.builder_digest }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          digest = os.environ['DIGEST']
+          assert re.fullmatch(r'sha256:[0-9a-f]{64}', digest), 'Exact official image digest required; no latest fallback'
+          supported = ['aarch64', 'arm', 'x86_64', 'i686']
+          selected = os.environ['ARCH']
+          assert selected == 'all' or selected in supported
+          app = {'release': 'io.github.masgzy.nekoport', 'ci': 'io.github.masgzy.nekoport.ci'}[os.environ['APP']]
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write('arches=' + json.dumps(supported if selected == 'all' else [selected]) + '\n')
+              f.write('application_id=' + app + '\n')
+          PY
+
+  candidate:
+    needs: plan
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.plan.outputs.arches) }}
+    env:
+      APPLICATION_ID: ${{ needs.plan.outputs.application_id }}
+      ARCH: ${{ matrix.arch }}
+      BUILDER_DIGEST: ${{ inputs.builder_digest }}
+      TERMUX_BUILDER_IMAGE_NAME: ghcr.io/termux/package-builder@${{ inputs.builder_digest }}
+      CONTAINER_NAME: nekoport-native-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
+      TERMUX_INSTALL_DEPS: 'false'
+      TERMUX_DOCKER_EXEC_EXTRA_ARGS: --env TERMUX_INSTALL_DEPS=false
+    steps:
+      - name: Checkout NekoPort producer
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test producer with offline fixtures
+        run: python3 -m unittest discover -s scripts/native -p 'test_native.py' -v
+      - name: Checkout pinned complete Termux tree (shallow history)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: termux/termux-packages
+          ref: c4325fc626f8ebf36f2ae1d6265fcc7f4e884645
+          path: termux-packages
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Pin image and record host image identity
+        run: |
+          mkdir -p artifacts
+          docker pull "$TERMUX_BUILDER_IMAGE_NAME"
+          docker image inspect "$TERMUX_BUILDER_IMAGE_NAME" > artifacts/builder-image.json
+          printf '%s\n' "$GITHUB_SHA" > artifacts/producer-commit.txt
+          du -sk termux-packages > artifacts/checkout-size-kib.txt
+      - name: Prepare exact custom identity and deny prebuilt target repositories
+        run: |
+          python3 scripts/native/prepare.py --checkout termux-packages \
+            --recipes native/recipes.json --application-id "$APPLICATION_ID" \
+            --arch "$ARCH" --builder-digest "$BUILDER_DIGEST" --output artifacts
+      - name: Build component and dependencies (NDK libc++ exception recorded)
+        working-directory: termux-packages
+        run: |
+          set -euo pipefail
+          ./scripts/run-docker.sh env TERMUX_INSTALL_DEPS=false \
+            ./build-package.sh -F -a "$ARCH" --library bionic lighttpd \
+            2>&1 | tee ../artifacts/build.log
+          ./scripts/run-docker.sh bash -c \
+            'printf "NDK source.properties\n"; cat "$HOME/lib/android-ndk-r30/source.properties"; printf "Host clang\n"; clang --version; printf "Build host\n"; uname -a' \
+            > ../artifacts/toolchain.txt
+      - name: Bundle target dependency closure as unsigned candidate
+        run: |
+          python3 scripts/native/bundle.py --debs termux-packages/output \
+            --checkout termux-packages --recipes native/recipes.json \
+            --provenance artifacts/provenance.json --output artifacts/candidate
+          cp artifacts/SOURCE-OFFER.txt artifacts/candidate/
+          cp native/recipes.json artifacts/candidate/producer-recipes.json
+      - name: Upload candidate evidence (not a release or signature)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-candidate-${{ needs.plan.outputs.application_id }}-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/
+          retention-days: 14
+          if-no-files-found: error

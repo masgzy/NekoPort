@@ -113,7 +113,9 @@ fun MariaPanel() {
                         installProgress = context.getString(R.string.runtime_installing)
                         installError = null
                         scope.launch {
-                            val result = TermuxRuntime.install(context, config.settings.repoMirror) { progress ->
+                            val result = TermuxRuntime.install(
+                                context, config.settings.repoMirror, roots = listOf(RuntimePackage.MARIADB),
+                            ) { progress ->
                                 installProgress = when (progress) {
                                     is TermuxRuntime.Progress.Package ->
                                         "${progress.name} (${progress.index}/${progress.total})"

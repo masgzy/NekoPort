@@ -6,6 +6,9 @@ import io.github.masgzy.nekoport.core.AppLog
 import io.github.masgzy.nekoport.core.Engine
 import io.github.masgzy.nekoport.core.ServerManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -26,33 +29,14 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
-import java.util.ArrayDeque
-
-/**
- * Runtime component catalogue.
- *
- * Every server shipped by NekoPort is the *upstream binary* built by the
- * Termux project for Android (Bionic libc, aarch64/arm/x86_64). Nothing here
- * is a re-implementation: the packages below are the actual lighttpd, nginx,
- * Apache httpd, PHP-FPM, MariaDB and Pure-FTPd programs, installed together
- * with their full dependency closure (openssl, pcre2, zlib, ...).
- */
-enum class RuntimePackage(val packageName: String, val binary: String, val label: String, val versionArg: String = "-v") {
-    LIGHTTPD("lighttpd", "lighttpd", "Lighttpd"),
-    NGINX("nginx", "nginx", "Nginx"),
-    APACHE("apache2", "httpd", "Apache"),
-    PHP_FPM("php-fpm", "php-fpm", "PHP-FPM"),
-    MARIADB("mariadb", "mariadbd", "MariaDB (MySQL)", versionArg = "--version"),
-    PURE_FTPD("pure-ftpd", "pure-ftpd", "Pure-FTPd"),
-    ;
-
-    companion object {
-        val ALL: List<RuntimePackage> = entries.toList()
-    }
-}
 
 @Serializable
-internal data class InstalledPackage(val version: String, val files: List<String> = emptyList())
+internal data class InstalledPackage(
+    val version: String,
+    val files: List<String> = emptyList(),
+    /** Null for legacy manifests; an empty list means known to have no Depends. */
+    val depends: List<String>? = null,
+)
 
 @Serializable
 internal data class InstalledState(val packages: Map<String, InstalledPackage> = emptyMap())
@@ -65,6 +49,9 @@ internal data class InstalledState(val packages: Map<String, InstalledPackage> =
  * run with the app sandbox uid, so the runtime stays outside the web root.
  */
 object TermuxRuntime {
+
+    /** Shared by both backends. Callers must not acquire it before invoking mutations. */
+    internal val mutationMutex = Mutex()
 
     private const val TAG = "Runtime"
     private const val USER_AGENT = "NekoPort/0.1"
@@ -87,7 +74,9 @@ object TermuxRuntime {
     private const val TERMUX_BAKED_PREFIX = "/data/data/com.termux/files/usr"
 
     fun runtimeRoot(context: Context): File = File(context.filesDir, "runtime")
-    fun prefixDir(context: Context): File = File(runtimeRoot(context), "prefix")
+    fun prefixDir(context: Context): File = if (NativeRuntime.hasPresence(context)) {
+        NativeRuntime.prefixDir(context)
+    } else File(runtimeRoot(context), "prefix")
     fun etcDir(context: Context): File = File(runtimeRoot(context), "etc").apply { mkdirs() }
     fun runDir(context: Context): File = File(runtimeRoot(context), "run").apply { mkdirs() }
     fun logsDir(context: Context): File = File(runtimeRoot(context), "logs").apply { mkdirs() }
@@ -104,6 +93,8 @@ object TermuxRuntime {
 
     @Synchronized
     private fun readInstalledState(context: Context): InstalledState = runCatching {
+        // Native corruption must never revive an unrelated legacy manifest.
+        if (NativeRuntime.hasPresence(context)) return InstalledState(NativeRuntime.packages(context))
         val file = stateFile(context)
         if (!file.exists()) return InstalledState()
         val text = file.readText()
@@ -128,7 +119,7 @@ object TermuxRuntime {
 
     @Synchronized
     private fun writeInstalledState(context: Context, state: InstalledState) {
-        runCatching { stateFile(context).writeText(json.encodeToString(InstalledState.serializer(), state)) }
+        stateFile(context).writeText(json.encodeToString(InstalledState.serializer(), state))
     }
 
     /**
@@ -158,38 +149,18 @@ object TermuxRuntime {
         }
     }
 
-    /** Prefix-relative paths that must exist AND be valid for a usable runtime. */
-    private fun criticalFiles(): List<String> =
-        RuntimePackage.ALL.map { "bin/${it.binary}" } +
-            listOf("bin/pure-pw", "bin/mariadb-install-db", "bin/sh", "lib/libandroid-support.so", "lib/libc++_shared.so")
-
     /**
      * Package names owning critical files that are missing or corrupted.
      * Empty set = runtime is healthy. Never spawns processes; just reads the
      * first bytes of a handful of files, so callers may run it per start.
      */
     fun repairTargets(context: Context): Set<String> {
+        if (NativeRuntime.hasPresence(context)) return emptySet() // native bundles cannot be repaired with Termux debs
         val state = readInstalledState(context).packages
-        if (state.isEmpty()) return emptySet()
         val prefix = prefixDir(context)
-        val targets = HashSet<String>()
-        for ((name, entry) in state) {
-            for (rel in entry.files) {
-                if (rel in criticalFiles() && !isExecutableValid(File(prefix, rel))) {
-                    targets.add(name)
-                    break
-                }
-            }
+        return RuntimeHealth.repairTargets(state.mapValues { it.value.files }) { rel ->
+            isExecutableValid(File(prefix, rel))
         }
-        // A critical file with no owning manifest means a half-written
-        // install; re-extract everything in that case.
-        for (rel in criticalFiles()) {
-            if (File(prefix, rel).exists()) continue
-            val owner = state.entries.firstOrNull { rel in it.value.files }?.key
-            if (owner == null) return state.keys
-            targets.add(owner)
-        }
-        return targets
     }
 
     /** Detects the version of a bundled binary by running it with its version flag.
@@ -198,6 +169,7 @@ object TermuxRuntime {
      *  `library "libandroid-support.so" not found` and the UI showed
      *  "clicking the version row does nothing". */
     fun detectVersion(context: Context, pkg: RuntimePackage): String? {
+        if (NativeRuntime.hasPresence(context) && !isPackageInstalled(context, pkg)) return null
         val exe = File(prefixDir(context), "bin/${pkg.binary}")
         if (!isExecutableValid(exe)) return null
         return runCatching {
@@ -205,14 +177,7 @@ object TermuxRuntime {
             val pb = ProcessBuilder(exe.canonicalPath, pkg.versionArg)
             pb.environment().putAll(ProcessController.environment(context))
             pb.redirectErrorStream(true)
-            val proc = pb.start()
-            val text = proc.inputStream.bufferedReader().readText()
-            // A corrupted binary can hang the version probe; without a
-            // timeout the UI version row spun forever.
-            if (!proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
-                proc.destroyForcibly()
-                return@runCatching null
-            }
+            val text = VersionProbe.capture(pb.start()) ?: return@runCatching null
             Regex("""([0-9]+\.[0-9]+\.[0-9]+[0-9a-zA-Z.\-]*)""").find(text)?.groupValues?.get(1)
         }.getOrNull()
     }
@@ -232,25 +197,30 @@ object TermuxRuntime {
         return result
     }
 
-    fun isInstalled(context: Context): Boolean {
-        val state = readInstalledState(context).packages
-        // Web engines: at least one of lighttpd / nginx / apache.
-        val hasEngine = RuntimePackage.entries.any {
-            it != RuntimePackage.PHP_FPM && it != RuntimePackage.MARIADB && state.containsKey(it.packageName)
-        }
-        return state.containsKey(RuntimePackage.PHP_FPM.packageName) &&
-            state.containsKey(RuntimePackage.PURE_FTPD.packageName) &&
-            hasEngine
-    }
+    /** Presence for dashboard/batch actions; individual services check their own requirements. */
+    fun isInstalled(context: Context): Boolean =
+        RuntimeHealth.hasRuntime(readInstalledState(context).packages.keys)
+
+    fun isPackageInstalled(context: Context, pkg: RuntimePackage): Boolean =
+        pkg.packageName in readInstalledState(context).packages
+
+    /** Includes orphaned dependencies, but not the intentionally retained database data alone. */
+    fun hasInstalledPackages(context: Context): Boolean =
+        NativeRuntime.hasPresence(context) || readInstalledState(context).packages.isNotEmpty() ||
+            prefixDir(context).listFiles()?.isNotEmpty() == true
+
+    fun canServe(context: Context, engine: Engine, enablePhp: Boolean): Boolean =
+        RuntimeHealth.canServe(readInstalledState(context).packages.keys, engine, enablePhp)
 
     /** True when the MariaDB server package is present. */
     fun isMariaDbInstalled(context: Context): Boolean {
+        if (NativeRuntime.hasPresence(context)) return isPackageInstalled(context, RuntimePackage.MARIADB)
         val exe = File(prefixDir(context), "bin/${RuntimePackage.MARIADB.binary}")
         return exe.exists()
     }
 
     /**
-     * Full, untruncated `binary --version` output (may be multi-line), used
+     * Bounded `binary --version` output (may be multi-line), used
      * by the "version details" row. Returns null when the binary is absent
      * or the probe fails. Must be called off the main thread.
      *
@@ -259,6 +229,7 @@ object TermuxRuntime {
      * are filtered out so the dialog shows only the version.
      */
     fun rawVersionOutput(context: Context, pkg: RuntimePackage): String? {
+        if (NativeRuntime.hasPresence(context) && !isPackageInstalled(context, pkg)) return null
         val exe = File(prefixDir(context), "bin/${pkg.binary}")
         if (!isExecutableValid(exe)) return null
         return runCatching {
@@ -266,16 +237,8 @@ object TermuxRuntime {
             val pb = ProcessBuilder(exe.canonicalPath, pkg.versionArg)
             pb.environment().putAll(ProcessController.environment(context))
             pb.redirectErrorStream(true)
-            val proc = pb.start()
-            val text = proc.inputStream.bufferedReader().readLines()
-                .filter { it.isNotBlank() && !it.contains("[Warning]") }
-                .joinToString("\n")
-                .trim()
-            if (!proc.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
-                proc.destroyForcibly()
-                return@runCatching null
-            }
-            text.ifBlank { null }
+            val text = VersionProbe.capture(pb.start()) ?: return@runCatching null
+            VersionProbe.details(text)
         }.getOrNull()
     }
 
@@ -314,7 +277,11 @@ object TermuxRuntime {
         forcePackages: Set<String>? = null,
         onProgress: suspend (Progress) -> Unit,
     ): Result<Map<RuntimePackage, String>> = withContext(Dispatchers.IO) {
+        mutationMutex.withLock {
         try {
+            check(!NativeRuntime.hasPresence(context)) {
+                "Native runtime detected; legacy installation and repair are disabled. Uninstall the whole runtime first."
+            }
             val arch = termuxArch()
                 ?: throw RepoException("unsupported device ABI: ${Build.SUPPORTED_ABIS.joinToString()}")
 
@@ -332,25 +299,27 @@ object TermuxRuntime {
             // interpreter for the shell scripts we patch (mariadb-install-db).
             // Without it the script's shebang pointed at a non-existent file
             // and exec failed with error=2 ("No such file or directory").
-            val rootPackages = (roots?.map { it.packageName }
-                ?: RuntimePackage.ALL.map { it.packageName }) + "dash"
+            val installed = readInstalledState(context).packages
+            val selectedRoots = roots ?: if (forcePackages != null) {
+                // Self-repair must not install optional components the user never selected.
+                RuntimePackage.ALL.filter { it.packageName in installed }
+            } else RuntimePackage.ALL
+            val rootPackages = selectedRoots.map { it.packageName } + "dash"
             onProgress(Progress.Phase("resolve"))
-            val closure = resolveDependencies(index, rootPackages)
+            val requestedClosure = resolveDependencies(index, rootPackages)
+            val repairs = repairTargets(context) + forcePackages.orEmpty()
+            // Validate reverse dependencies too, including legacy helper owners
+            // that may no longer be dependencies in the current repository.
+            val closure = resolveDependencies(index, rootPackages + installed.keys + repairs)
             if (closure.isEmpty()) throw RepoException("runtime packages not found in index")
 
-            // Self-heal: if critical files are missing OR corrupted even
-            // though the state claims they are installed, re-extract
-            // everything instead of trusting the manifest (fixes installs
-            // broken by older builds - notably the ELF-corrupting path patch).
-            val broken = criticalFiles().any { !isExecutableValid(File(prefix, it)) }
-            if (broken) {
-                AppLog.w(TAG, "runtime is incomplete or corrupted (critical files invalid); forcing full repair")
-            }
-            val alreadyInstalled = readInstalledState(context).packages.keys
-            val missing = closure.filter {
-                force || broken || it.name !in alreadyInstalled ||
-                    (forcePackages != null && it.name in forcePackages)
-            }
+            val missing = InstallPlanner.packagesToExtract(
+                closure, installed.mapValues { it.value.version },
+                Pkg::name, Pkg::version, Pkg::depends,
+                repairPackages = repairs + if (force) requestedClosure.map { it.name } else emptyList(),
+                installedDependencies = installed.mapValues { it.value.depends },
+                requestedPackages = rootPackages.toSet(),
+            )
             AppLog.i(TAG, "dependency closure: ${closure.joinToString { it.name }}")
             val total = missing.size
             val manifest = HashMap<String, List<String>>()
@@ -369,11 +338,11 @@ object TermuxRuntime {
             // Record installed versions + per-package file manifests (used for
             // selective uninstall; shared dependencies are never double-owned).
             val state = readInstalledState(context).packages.toMutableMap()
-            for (pkg in closure) {
-                val existing = state[pkg.name]
+            for (pkg in missing) {
                 state[pkg.name] = InstalledPackage(
                     version = pkg.version,
-                    files = manifest[pkg.name] ?: existing?.files ?: emptyList(),
+                    files = manifest.getValue(pkg.name),
+                    depends = pkg.depends,
                 )
             }
             writeInstalledState(context, InstalledState(state))
@@ -391,9 +360,14 @@ object TermuxRuntime {
             AppLog.e(TAG, "install failed: ${e.message}")
             Result.failure(e)
         }
+        }
     }
 
-    fun uninstall(context: Context): Boolean {
+    fun uninstall(context: Context): Boolean = runBlocking {
+        mutationMutex.withLock { uninstallUnlocked(context) }
+    }
+
+    private fun uninstallUnlocked(context: Context): Boolean {
         // Delete the whole runtime tree (prefix, etc, logs, run, tmp, home)
         // except the MariaDB data directory: the uninstall dialog promises
         // data retention, and databases can hold hundreds of MB of user
@@ -433,6 +407,12 @@ object TermuxRuntime {
      * Returns a readable failure reason when the component cannot be removed.
      */
     suspend fun uninstallPackage(context: Context, pkg: RuntimePackage): Result<Unit> = withContext(Dispatchers.IO) {
+        mutationMutex.withLock {
+        if (NativeRuntime.hasPresence(context)) {
+            return@withContext Result.failure(IllegalStateException(
+                "Native bundles cannot be uninstalled component by component; uninstall the whole runtime instead.",
+            ))
+        }
         val state = readInstalledState(context)
         val entry = state.packages[pkg.packageName]
         if (entry == null) {
@@ -481,6 +461,7 @@ object TermuxRuntime {
         newState.remove(pkg.packageName)
         writeInstalledState(context, InstalledState(newState))
         Result.success(Unit)
+        }
     }
 
     /** Approximate on-disk size of an installed component (sum of its files). */
@@ -723,21 +704,13 @@ object TermuxRuntime {
         }.getOrElse { throw RepoException("cannot fetch package index: ${it.message}") }
 
         val map = HashMap<String, Pkg>(1024)
-        for (block in text.split("\n\n")) {
-            var name: String? = null
-            var version = ""
-            var depends = emptyList<String>()
-            var filename = ""
-            var sha256: String? = null
-            for (line in block.lines()) {
-                when {
-                    line.startsWith("Package: ") -> name = line.substring(9).trim()
-                    line.startsWith("Version: ") -> version = line.substring(9).trim()
-                    line.startsWith("Depends: ") -> depends = line.substring(9).split(',')
-                    line.startsWith("Filename: ") -> filename = line.substring(10).trim()
-                    line.startsWith("SHA256: ") -> sha256 = line.substring(8).trim().lowercase(java.util.Locale.US)
-                }
-            }
+        for (fields in DebianControl.paragraphs(text)) {
+            var name: String? = fields["Package"]
+            val version = fields["Version"].orEmpty()
+            val depends = listOfNotNull(fields["Pre-Depends"], fields["Depends"])
+                .filter { it.isNotBlank() }.flatMap { it.split(',') }
+            val filename = fields["Filename"].orEmpty()
+            val sha256 = fields["SHA256"]?.lowercase(java.util.Locale.US)
             // A hostile Filename (path traversal, absolute path) must never
             // reach the download URL: drop the whole package block instead.
             if (name != null && filename.isNotEmpty() && !isFilenameSafe(filename)) {
@@ -767,32 +740,9 @@ object TermuxRuntime {
         return out
     }
 
-    /** Breadth-first dependency closure over several roots. */
-    fun resolveDependencies(index: Map<String, Pkg>, roots: List<String>): List<Pkg> {
-        val queue = ArrayDeque<String>()
-        val seen = HashSet<String>()
-        val result = LinkedHashMap<String, Pkg>()
-        for (root in roots) {
-            if (seen.add(root)) queue.add(root)
-        }
-        while (queue.isNotEmpty()) {
-            val name = queue.removeFirst()
-            val pkg = index[name] ?: continue
-            result[name] = pkg
-            for (dep in pkg.depends) {
-                // Dependencies may carry alternatives: "libandroid-execinfo |
-                // libexecinfo". Take the first candidate that actually exists
-                // in the index - the old substringBefore('|') silently dropped
-                // the whole dependency when the first alternative was absent,
-                // leaving a missing-library symptom at launch time.
-                val candidates = dep.substringBefore('(').split('|').map { it.trim() }.filter { it.isNotEmpty() }
-                val chosen = candidates.firstOrNull { it in index } ?: candidates.firstOrNull()
-                if (chosen == null || chosen.isEmpty() || !seen.add(chosen)) continue
-                queue.add(chosen)
-            }
-        }
-        return result.values.toList()
-    }
+    /** Validated dependency closure, including each alternative's version constraint. */
+    fun resolveDependencies(index: Map<String, Pkg>, roots: List<String>): List<Pkg> =
+        DependencyResolver.resolve(index, roots, Pkg::version, Pkg::depends)
 
     private suspend fun download(context: Context, base: String, pkg: Pkg, onPercent: suspend (Int) -> Unit): File {
         val url = "$base/${pkg.filename}"

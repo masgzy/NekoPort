@@ -93,23 +93,7 @@ object ProcessController {
         // the NEXT launch).
         Thread({
             try {
-                var written = 0L
-                process.inputStream.bufferedReader().useLines { lines ->
-                    logFile.appendText("") // touch
-                    logFile.outputStream().use { out ->
-                        lines.forEach { line ->
-                            if (written > LAUNCH_LOG_CAP_BYTES) return@useLines
-                            val bytes = (line + "\n").toByteArray()
-                            out.write(bytes)
-                            written += bytes.size
-                            out.flush()
-                            if (written > LAUNCH_LOG_CAP_BYTES) {
-                                out.write("\n[nekoport] log truncated: launch output exceeded ${LAUNCH_LOG_CAP_BYTES / (1024 * 1024)} MB in this session\n".toByteArray())
-                                out.flush()
-                            }
-                        }
-                    }
-                }
+                ProcessLogPump.drain(process.inputStream, logFile, LAUNCH_LOG_CAP_BYTES)
             } catch (_: Exception) {
             }
         }, "nekoport-log-$key").apply { isDaemon = true }.start()

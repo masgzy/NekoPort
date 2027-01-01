@@ -75,6 +75,11 @@ object UpdateChecker {
      * already cached; [force] bypasses the throttle (manual "检查更新").
      */
     suspend fun check(context: Context, mirror: String, force: Boolean = false) = checkMutex.withLock {
+        // Native bundles are an indivisible first-party closure, never Termux package updates.
+        if (NativeRuntime.hasPresence(context)) {
+            _state.value = State()
+            return@withLock
+        }
         val now = System.currentTimeMillis()
         val current = _state.value
         // Re-read under the lock: a parallel call may already have flipped the

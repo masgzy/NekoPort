@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "revision": 1,
+  "termuxCommit": "c4325fc626f8ebf36f2ae1d6265fcc7f4e884645",
+  "builderImage": "ghcr.io/termux/package-builder",
+  "applicationIds": ["io.github.masgzy.nekoport", "io.github.masgzy.nekoport.ci"],
+  "architectures": ["aarch64", "arm", "x86_64", "i686"],
+  "minSdk": 26,
+  "toolchainRuntimeExceptions": {
+    "libc++": {
+      "version": "30",
+      "source": "Android NDK r30 toolchain-supplied libc++_shared.so; not a Termux repository package",
+      "url": "https://dl.google.com/android/repository/android-ndk-r30-linux.zip",
+      "sha256": "753611f410d002cfcd3f3dc2ef49aad532089d3180b436c060a90bf0fcb64df2"
+    }
+  },
+  "components": {
+    "lighttpd": {
+      "branch": "1.4",
+      "upstreamVersion": "1.4.85",
+      "packageVersion": "1.4.85-1",
+      "sourceUrl": "https://download.lighttpd.net/lighttpd/releases-1.4.x/lighttpd-1.4.85.tar.xz",
+      "sourceSha256": "18de51b393bac4a6827879e1a7ff377c169e414bae92cd245091d80fc2601d13",
+      "supportStatus": "active",
+      "supportCheckedAt": "2027-01-01",
+      "supportUntil": null
+    }
+  }
+}

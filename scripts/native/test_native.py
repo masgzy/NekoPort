@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""Offline fixture tests; no native compiler, network, or Docker required."""
+import hashlib
+import io
+import json
+from pathlib import Path
+import tarfile
+import tempfile
+import sys
+import unittest
+
+import bundle
+import prepare
+
+
+PREFIX = "/data/data/io.github.masgzy.nekoport/files/runtime/usr"
+BAKED = PREFIX[1:]
+
+
+def elf(arch="aarch64"):
+    data = bytearray(64 if arch in ("aarch64", "x86_64") else 52)
+    data[:6] = b"\x7fELF" + bytes([2 if arch in ("aarch64", "x86_64") else 1, 1])
+    data[6] = 1
+    data[18:20] = bundle.ARCHES[arch].to_bytes(2, "little")
+    return bytes(data)
+
+
+def tar_bytes(entries):
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w:xz") as archive:
+        for name, value in entries.items():
+            entry = tarfile.TarInfo(name)
+            if isinstance(value, bundle.Entry):
+                entry.type = {"sym": tarfile.SYMTYPE, "hard": tarfile.LNKTYPE, "dir": tarfile.DIRTYPE,
+                              "device": tarfile.CHRTYPE}[value.kind]
+                entry.linkname = value.link
+                archive.addfile(entry)
+            else:
+                entry.size = len(value)
+                archive.addfile(entry, io.BytesIO(value))
+    return stream.getvalue()
+
+
+def make_deb(directory, name="lighttpd", version="1.4.85-1", depends="", entries=None, pre_depends=""):
+    control = ("Package: " + name + "\nVersion: " + version + "\nArchitecture: aarch64\n" +
+               "Depends: " + depends + "\nPre-Depends: " + pre_depends + "\n").encode()
+    if entries is None:
+        entries = {BAKED + "/bin/lighttpd": elf(),
+                   BAKED + "/share/doc/" + name + "/copyright": b"fixture license"}
+    members = {"debian-binary": b"2.0\n", "control.tar.xz": tar_bytes({"./control": control}),
+               "data.tar.xz": tar_bytes(entries)}
+    output = bytearray(b"!<arch>\n")
+    for member, data in members.items():
+        header = (f"{member + '/':<16}{0:<12}{0:<6}{0:<6}{'100644':<8}{len(data):<10}`\n").encode()
+        assert len(header) == 60
+        output.extend(header + data + (b"\n" if len(data) % 2 else b""))
+    path = directory / (name + ".deb")
+    path.write_bytes(output)
+    return path
+
+
+def write_smoke_fixture(output):
+    """Use the real producer/schema unmodified for consumer interoperability."""
+    with tempfile.TemporaryDirectory(prefix="nekoport-native-fixture-") as temp:
+        root = Path(temp)
+        make_deb(root)
+        recipe_dir = root / "packages/lighttpd"
+        recipe_dir.mkdir(parents=True)
+        (recipe_dir / "build.sh").write_text("# Synthetic fixture recipe: never an actual Android build.\n")
+        recipes = json.loads((Path(__file__).resolve().parents[2] / "native/recipes.json").read_text())
+        provenance = {
+            "applicationId": "io.github.masgzy.nekoport", "arch": "aarch64", "prefix": PREFIX,
+            "recipeSha256": prepare.digest_tree(recipe_dir), "termuxCommit": recipes["termuxCommit"],
+            "sourcePackages": ["lighttpd"], "toolchainRuntimeExceptions": {},
+            "verification": "candidate", "syntheticFixture": True, "deviceTested": False,
+        }
+        return bundle.build_bundle(root, root, recipes, provenance, output)
+
+
+class NativeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.addCleanup(self.temp.cleanup)
+
+    def test_exact_property_context(self):
+        self.assertEqual(prepare.replace_once("a=x\nb=y\n", "a=x", "a=z"), "a=z\nb=y\n")
+        for text in ["other", "a=xa=x"]:
+            with self.assertRaises(ValueError):
+                prepare.replace_once(text, "a=x", "a=z")
+
+    def test_pinned_digest(self):
+        self.assertTrue(prepare.DIGEST.fullmatch("sha256:" + "a" * 64))
+        self.assertFalse(prepare.DIGEST.fullmatch("latest"))
+        self.assertFalse(prepare.DIGEST.fullmatch("sha256:" + "a" * 63))
+
+    def test_paths(self):
+        for path in ["/etc/passwd", "../a", "a/../b", "a//b", "a/./b", "a\\b", "a\x00b", "a\nb"]:
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                bundle.safe_path(path)
+        self.assertEqual(bundle.safe_path("./prefix/lib/a.so"), "prefix/lib/a.so")
+
+    def test_fixture_deb_control(self):
+        package = bundle.read_deb(make_deb(self.root, depends="zlib (>= 1.2)", pre_depends="libc++"))
+        self.assertEqual(package.name, "lighttpd")
+        self.assertEqual(package.dependencies, [[("libc++", None, None)], [("zlib", ">=", "1.2")]])
+
+    def test_traversal_and_special_input(self):
+        for path, value in [("../evil", b"a"), (BAKED + "/device", bundle.Entry("device"))]:
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                bundle.read_deb(make_deb(self.root, entries={path: value}))
+
+    def test_missing_and_wrong_version_dependency(self):
+        root = bundle.read_deb(make_deb(self.root, depends="zlib (>= 2)"))
+        with self.assertRaises(ValueError):
+            bundle.dependency_closure({"lighttpd": root}, "lighttpd", "aarch64")
+        dep = bundle.read_deb(make_deb(self.root, name="zlib", version="1"))
+        with self.assertRaises(ValueError):
+            bundle.dependency_closure({"lighttpd": root, "zlib": dep}, "lighttpd", "aarch64")
+
+    def test_alternative_and_predependency_closure(self):
+        root = bundle.read_deb(make_deb(self.root, depends="absent | zlib (>= 1)", pre_depends="libc++"))
+        zlib = bundle.read_deb(make_deb(self.root, name="zlib", version="1"))
+        cpp = bundle.read_deb(make_deb(self.root, name="libc++", version="30"))
+        self.assertEqual(bundle.dependency_closure({p.name: p for p in [root, zlib, cpp]}, "lighttpd", "aarch64"),
+                         ["libc++", "zlib", "lighttpd"])
+
+    def test_cycle(self):
+        package = bundle.read_deb(make_deb(self.root, depends="lighttpd"))
+        with self.assertRaises(ValueError):
+            bundle.dependency_closure({package.name: package}, package.name, "aarch64")
+
+    def test_unsafe_dependency_syntax(self):
+        for value in ["a; touch /tmp/pwn", "a:any", "a [arm64]", "a (>= 1) junk"]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                bundle.parse_dependencies(value)
+
+    def collect(self, package):
+        return bundle.collect_runtime({package.name: package}, [package.name], PREFIX, self.root / "licenses")
+
+    def test_symlink_materialized_and_development_omitted(self):
+        package = bundle.read_deb(make_deb(self.root, entries={
+            BAKED + "/bin/lighttpd": elf(), BAKED + "/lib/libtest.so.1": elf(),
+            BAKED + "/lib/libtest.so": bundle.Entry("sym", link="libtest.so.1"),
+            BAKED + "/include/dev.h": b"dev", BAKED + "/bin/dev-tool": b"#!/bin/sh\n",
+            BAKED + "/share/doc/lighttpd/copyright": b"license"}))
+        files, owned, _ = self.collect(package)
+        self.assertEqual(files["lib/libtest.so"], elf())
+        self.assertNotIn("include/dev.h", files)
+        self.assertNotIn("bin/dev-tool", files)
+        self.assertIn("bin/lighttpd", owned["lighttpd"])
+
+    def test_escaping_dangling_and_cyclic_runtime_links(self):
+        for target in ["/etc/passwd", "../../../outside", "missing.so", "libtest.so"]:
+            with self.subTest(target=target):
+                package = bundle.read_deb(make_deb(self.root, entries={
+                    BAKED + "/bin/lighttpd": elf(),
+                    BAKED + "/share/doc/lighttpd/copyright": b"license",
+                    BAKED + "/lib/libtest.so": bundle.Entry("sym", link=target)}))
+                with self.assertRaises(ValueError):
+                    self.collect(package)
+
+    def test_default_prefix_and_wrong_prefix_rejected(self):
+        package = bundle.read_deb(make_deb(self.root, entries={
+            BAKED + "/bin/lighttpd": elf() + b"/data/data/com.termux/files/usr",
+            BAKED + "/share/doc/lighttpd/copyright": b"license"}))
+        with self.assertRaises(ValueError):
+            self.collect(package)
+        package = bundle.read_deb(make_deb(self.root))
+        package.entries["etc/escape"] = bundle.Entry("file", b"evil")
+        with self.assertRaises(ValueError):
+            self.collect(package)
+
+    def test_existing_directory_link_and_dangling_unused_link(self):
+        package = bundle.read_deb(make_deb(self.root))
+        package.entries[BAKED + "/etc/empty"] = bundle.Entry("dir")
+        package.entries[BAKED + "/etc/alias"] = bundle.Entry("sym", link="empty")
+        self.collect(package)
+        package.entries[BAKED + "/include/unused"] = bundle.Entry("sym", link="missing")
+        with self.assertRaises(ValueError):
+            self.collect(package)
+
+    def test_license_link_uses_pinned_source_and_rejects_missing(self):
+        package = bundle.read_deb(make_deb(self.root, entries={
+            BAKED + "/bin/lighttpd": elf(), BAKED + "/share/doc/lighttpd/copyright":
+            bundle.Entry("sym", link="../../LICENSES/Apache-2.0.txt")}))
+        with self.assertRaises(ValueError):
+            self.collect(package)
+        (self.root / "licenses").mkdir()
+        (self.root / "licenses/Apache-2.0.txt").write_text("license text")
+        files, _, used = self.collect(package)
+        self.assertEqual(files["share/doc/lighttpd/copyright"], b"license text")
+        self.assertIn("Apache-2.0.txt", used)
+
+    def test_cross_package_conflicts_and_same_content_first_owner(self):
+        one = bundle.read_deb(make_deb(self.root))
+        two = bundle.read_deb(make_deb(self.root, name="zlib", entries={
+            BAKED + "/bin/lighttpd": elf(), BAKED + "/share/doc/zlib/copyright": b"zlib license"}))
+        _, owned, _ = bundle.collect_runtime({"lighttpd": one, "zlib": two}, ["lighttpd", "zlib"], PREFIX, self.root)
+        self.assertNotIn("bin/lighttpd", owned["zlib"])
+        two.entries[BAKED + "/bin/lighttpd"] = bundle.Entry("file", b"different")
+        with self.assertRaises(ValueError):
+            bundle.collect_runtime({"lighttpd": one, "zlib": two}, ["lighttpd", "zlib"], PREFIX, self.root)
+
+    def test_candidate_archive_and_hashes(self):
+        make_deb(self.root)
+        (self.root / "packages/lighttpd").mkdir(parents=True)
+        (self.root / "packages/lighttpd/build.sh").write_text("fixture")
+        recipes = {"revision": 1, "termuxCommit": "a" * 40, "minSdk": 26, "components": {"lighttpd": {
+            "packageVersion": "1.4.85-1", "upstreamVersion": "1.4.85", "branch": "1.4",
+            "supportStatus": "active", "supportCheckedAt": "2027-01-01", "supportUntil": None,
+            "sourceUrl": "https://example.invalid/source"}}}
+        provenance = {"applicationId": "io.github.masgzy.nekoport", "arch": "aarch64", "prefix": PREFIX,
+            "recipeSha256": "b" * 64, "termuxCommit": "a" * 40, "sourcePackages": ["lighttpd"],
+            "toolchainRuntimeExceptions": {}}
+        out = self.root / "out"
+        catalog = bundle.build_bundle(self.root, self.root, recipes, provenance, out)
+        release = catalog["releases"][0]
+        self.assertEqual(release["verification"], "candidate")
+        self.assertIsNone(release["verifiedAt"])
+        self.assertEqual(release["minSdk"], 26)
+        self.assertEqual(release["branch"], "1.4")
+        self.assertIn("/releases/download/runtime-", release["archiveUrl"])
+        archive = out / release["archiveUrl"].rsplit("/", 1)[1]
+        self.assertEqual(release["archiveSha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
+        self.assertEqual(release["archiveBytes"], archive.stat().st_size)
+        with tarfile.open(archive) as tar:
+            members = tar.getmembers()
+            self.assertTrue(all(m.isdir() or m.isfile() for m in members))
+            self.assertTrue(all(m.name == "bundle.json" or m.name == "prefix" or m.name.startswith("prefix/") for m in members))
+            self.assertEqual(release["unpackedBytes"], sum(m.size for m in members
+                             if m.isfile() and m.name.startswith("prefix/")))
+            manifest = json.load(tar.extractfile("bundle.json"))
+            self.assertEqual(manifest["components"], {"lighttpd": "1.4.85-1"})
+            owned = manifest["packages"]["lighttpd"]["files"]
+            self.assertIn("bin/lighttpd", owned)
+            self.assertTrue(all(not p.startswith("prefix/") for p in owned))
+
+    def test_ustar_fails_without_format_downgrade(self):
+        with self.assertRaises(ValueError):
+            bundle.write_tar(self.root / "long.tar.gz", {"prefix/" + "x" * 256: b"a"})
+
+    def test_elf_architecture(self):
+        bundle.check_elf(elf(), "aarch64")
+        with self.assertRaises(ValueError):
+            bundle.check_elf(elf(), "arm")
+
+    def test_elf_complete_header_and_ident_version(self):
+        for arch in bundle.ARCHES:
+            valid = elf(arch)
+            bundle.check_elf(valid, arch)
+            self.assertEqual(len(valid), 64 if arch in ("aarch64", "x86_64") else 52)
+            for invalid in [valid[:-1], valid[:20], valid[:6] + b"\x00" + valid[7:],
+                            valid[:6] + b"\x02" + valid[7:]]:
+                with self.subTest(arch=arch, size=len(invalid)), self.assertRaises(ValueError):
+                    bundle.check_elf(invalid, arch)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--write-smoke-fixture":
+        destination = Path(sys.argv[2])
+        write_smoke_fixture(destination)
+        print(destination / "catalog-fragment.json")
+    else:
+        unittest.main()
