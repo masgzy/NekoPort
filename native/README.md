@@ -4,11 +4,12 @@
 Termux Android/Bionic 配方，在独立 App 的固定私有目录构建服务器和依赖。
 **所有输出都是 unsigned candidate，不能直接作为正式目录安装；没有真机通过、
 维护周期认证或可重现构建保证。** 当前已实编 lighttpd 双包名四 ABI、nginx 的 ci/aarch64；
-Pure-FTPd 的 ci/aarch64 也已实编。Apache 为新增待实编候选路径；PHP/MariaDB 仍在审核实现，
+Pure-FTPd、Apache 的 ci/aarch64 也已实编并通过离线消费端校验。PHP/MariaDB 仍在审核实现，
 不代表已全部实现或验证。
 
 真实输入、下载摘要、离线 consumer 校验和未验证边界分别记录在
-`validation-lighttpd-matrix-20270101.md`、`validation-nginx-20270101.md`、`validation-pure-ftpd-20270101.md`；
+`validation-lighttpd-matrix-20270101.md`、`validation-nginx-20270101.md`、`validation-pure-ftpd-20270101.md`、
+[Apache 真实候选](validation-apache-20270101.md)；
 32 位 Lighttpd 是 4KiB ELF 段，不能称四 ABI 均通过 16KiB。
 测试分支署名改写的原/新 SHA 对应见 [历史映射](commit-identity-20270101.md)；
 原 Actions/provenance 继续保留实际测试 SHA，不冒称新提交重新构建过。
@@ -26,11 +27,15 @@ Pure-FTPd 的 ci/aarch64 也已实编。Apache 为新增待实编候选路径；
   仅收 `pure-ftpd` / `pure-pw` 两个运行工具、明确配置、依赖库、TLS 与许可证；
   不带 Perl 控制脚本。该 nonroot 配方不提供 chroot 隔离，FTP 收发、PureDB、TLS
   仍需真机测试，不能由编译成功推断。
-- Apache `1:2.4.72-1` 候选路径分开 19 个 source recipe 与预计 15 个 target 包，
+- Apache `1:2.4.72-1` 实际候选分开 19 个 source recipe 与 15 个 target 包，
   `libuuid` 映射到 `util-linux` 源；只收 httpd、真实模块、明确配置/数据和依赖。
   必需 15 模块与 mime.types 缺失或错误 ABI 拒绝。epoch 保留在版本元数据，
   安全制品名用 `e1-2.4.72-r1`，不放宽 catalog/URL 校验。
   ncurses 使用的三份 X11 terminfo 来源元数据另行归档，不是构建 GUI。
+- PHP-FPM `8.5.14-2` 仅接入本地 producer 准备/打包与合同测试，**尚未启用原生 CI**。
+  固定四 source roots、七 runtime roots 和十条命令；独立重放原 Git 对象与完整变体链，
+  不接受调用方自报 after-hash 认证配方。PHP 各子包独立携带同源许可声明、保留
+  字体/终端/DNS 配置及编译路径所需的 usr/tmp；完整额外源码/Cargo 来源归档仍待完成。
 - 两种 applicationId：`io.github.masgzy.nekoport`、`io.github.masgzy.nekoport.ci`。
   每个 ABI 使用独立 job 和全新容器，绝不混用两种产物/旧 prefix/构建标记。
 - 四 ABI：`aarch64`、`arm`、`x86_64`、`i686`；Termux 工具链默认构建 API 24，
@@ -111,13 +116,16 @@ artifact 内含候选 tar、完整摘要/压缩及展开字节数、`bundle.json
 `catalog-fragment.json`、provenance、实际镜像信息、日志、工具链信息和
 `source-recipes.tar.gz`（配方、补丁、本地源码、来源说明、已使用许可证）。
 展开字节数仅是 prefix 下普通文件的逻辑字节总和，不含 bundle.json 或目录开销。
-`recipeSha256` 是按排序路径、长度与内容计算的当前根组件完整配方目录摘要，
+`recipeSha256` 是按排序路径、长度与内容计算的根组件完整配方目录摘要（PHP 为
+变体前独立固定原件；最终变体另逐树记录并经原 Git 对象重放校验），
 不是仅 build.sh 的摘要。manifest 的 packages.files 是 usr 相对路径
 （如 `bin/lighttpd`）；仅 tar 路径添加 `prefix/`。归档强制 USTAR，长路径无法
 表示时失败，不降级为 PAX/GNU 扩展格式。
 
 `supportStatus=active` 是待人工验证的候选声明，**不能仅因 Termux 配方存在就
-视为已确认上游维护**。`supportUntil=null`，尚未提供生命周期认证。
+视为已确认上游维护**。旧组件 `supportUntil=null`，尚未提供生命周期认证。
+PHP 8.5 的候选日期参考[官方支持表](https://www.php.net/supported-versions.php)，
+active 截止 2027-12-31；这不是该固定补丁版本安全性或分发生命周期认证。
 正式推广前必须补上可核查的上游维护证据、更新检查日期，并人工验证 release
 App/user0 与目标 ABI：安装/升级/回滚、依赖加载、前台服务启停、监听隔离、
 TLS、16KiB页等。确认后由独立流程生成单一有效 release、设置 verifiedAt 并

@@ -12,10 +12,15 @@ import re
 import subprocess
 import tarfile
 
+import php_payload
+import php_prepared
+import php_profile
+
 ARCHES = {"aarch64": 183, "arm": 40, "x86_64": 62, "i686": 3}
 APP_IDS = {"io.github.masgzy.nekoport", "io.github.masgzy.nekoport.ci"}
 EXECUTABLES = {"lighttpd": {"bin/lighttpd"}, "nginx": {"bin/nginx"},
-               "pure-ftpd": {"bin/pure-ftpd", "bin/pure-pw"}, "apache2": {"bin/httpd"}}
+               "pure-ftpd": {"bin/pure-ftpd", "bin/pure-pw"}, "apache2": {"bin/httpd"},
+               "php-fpm": php_profile.COMMAND_PATHS}
 APACHE_MODULES = {"mpm_worker", "authz_core", "authz_host", "unixd", "log_config", "mime", "dir", "autoindex",
                   "headers", "setenvif", "filter", "reqtimeout", "proxy", "proxy_fcgi", "rewrite"}
 NAME = re.compile(r"[a-z0-9][a-z0-9+.-]*\Z")
@@ -180,6 +185,13 @@ def version_matches(actual, op, expected):
 
 
 def dependency_closure(packages, root, arch):
+    # A fixed profile may have multiple runtime package roots, while the release
+    # still declares one component. All roots share the same strict DFS.
+    if not isinstance(root, (str, tuple, list)):
+        fail("invalid dependency roots")
+    roots = [root] if isinstance(root, str) else list(root)
+    if not roots or any(not isinstance(n, str) or not NAME.fullmatch(n) for n in roots) or len(set(roots)) != len(roots):
+        fail("invalid dependency roots")
     result, visiting = [], set()
 
     def visit(name):
@@ -201,7 +213,8 @@ def dependency_closure(packages, root, arch):
         visiting.remove(name)
         result.append(name)
 
-    visit(root)
+    for name in roots:
+        visit(name)
     return result
 
 
@@ -228,9 +241,18 @@ def link_target(path, entry, baked):
     return resolved
 
 
+def license_path(relative):
+    # Ordinary runtime documentation (e.g. PHP's INI templates) must never
+    # satisfy the independently-owned per-package notice requirement.
+    return (relative.startswith("share/LICENSES/") or
+            (relative.startswith("share/doc/") and
+             re.search(r"(?:copyright|licen[cs]e|copying|notice)", PurePosixPath(relative).name, re.I) is not None))
+
+
 def runtime_path(relative, component="lighttpd"):
     # Deliberate runtime allowlist, not a copy of the installed build prefix.
     return (relative in EXECUTABLES.get(component, set()) or
+            (component == "php-fpm" and php_payload.runtime_path(relative)) or
             (component == "pure-ftpd" and relative == "etc/pure-ftpd.conf") or
             (relative.startswith("lib/") and re.search(r"\.so(?:\.[0-9]+)*$", relative) is not None) or
             (component in {"lighttpd", "nginx", "apache2"} and relative.startswith("etc/" + component + "/")) or
@@ -240,9 +262,7 @@ def runtime_path(relative, component="lighttpd"):
                                             for path in ["icons", "error", "default-site/htdocs"])) or
             relative in {"etc/tls/cert.pem", "etc/tls/openssl.cnf", "etc/tls-3/cert.pem", "etc/tls-3/openssl.cnf",
                          "etc/tls/certs/.nekoport-empty-store"} or
-            relative.startswith("share/LICENSES/") or
-            (relative.startswith("share/doc/") and
-             re.search(r"(?:copyright|licen[cs]e|copying|notice)", PurePosixPath(relative).name, re.I) is not None))
+            license_path(relative))
 
 
 def collect_runtime(packages, closure, prefix, licenses, component="lighttpd"):
@@ -338,8 +358,7 @@ def collect_runtime(packages, closure, prefix, licenses, component="lighttpd"):
         if any(PurePosixPath(name).name.startswith("libdummy-") for name in output):
             fail("link-time dummy library in runtime")
     for name in closure:
-        if not any(p.startswith("share/doc/") or p.startswith("share/LICENSES/")
-                   for p in files_by_package[name]):
+        if not any(license_path(p) for p in files_by_package[name]):
             fail("no license material for package " + name)
     return output, files_by_package, used_licenses
 
@@ -393,19 +412,33 @@ def build_bundle(debs, checkout, recipes, provenance, output, now=None):
         fail("prefix/commit mismatch")
     if not re.fullmatch(r"[0-9a-f]{64}", provenance["recipeSha256"]):
         fail("invalid recipe digest")
+    if component == "php-fpm":
+        php_prepared.validate_prepared_profile(checkout, provenance)
     packages = {}
     for path in sorted(debs.glob("*.deb")):
         package = read_deb(path)
         if package.name in packages:
             fail("duplicate package artifact: " + package.name)
         packages[package.name] = package
-    closure = dependency_closure(packages, component, arch)
+    roots = php_profile.RUNTIME_ROOTS if component == "php-fpm" else component
+    closure = dependency_closure(packages, roots, arch)
     expected = recipes["components"][component]
     if packages[component].version != expected["packageVersion"]:
         fail("root package version mismatch")
     source_names = set(provenance["sourcePackages"]) | set(provenance["toolchainRuntimeExceptions"])
+    if component == "php-fpm":
+        php_profile.validate_profile_metadata(provenance.get("profile"))
+        php_profile.validate_source_names(source_names)
+        if provenance["toolchainRuntimeExceptions"] != {
+                name: dict(pin) for name, pin in php_profile.TOOLCHAIN_RUNTIME_EXCEPTIONS.items()}:
+            fail("PHP toolchain runtime exception mismatch")
+        php_profile.validate_target_records({name: {
+            "source": php_profile.TARGET_PINS[name]["source"] if name in php_profile.TARGET_PINS else "",
+            "version": packages[name].version, "architecture": packages[name].arch,
+        } for name in closure}, arch=arch)
     target_packages = expected.get("targetPackages")
-    allowed = set(target_packages) if target_packages is not None else source_names
+    allowed = (set(php_profile.TARGET_PINS) if component == "php-fpm" else
+               set(target_packages) if target_packages is not None else source_names)
     if set(closure) - allowed:
         fail("unreviewed target package in closure")
     if target_packages is not None:
@@ -418,6 +451,8 @@ def build_bundle(debs, checkout, recipes, provenance, output, now=None):
     for relative, data in payload.items():
         if relative.startswith("bin/") or relative.startswith("lib/") or relative.startswith("libexec/apache2/"):
             check_elf(data, arch)
+    if component == "php-fpm":
+        php_payload.validate_payload(payload, package_files, arch, check_elf)
     components = {component: expected["packageVersion"]}
     artifact_version = expected.get("artifactVersion", expected["packageVersion"])
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]*", artifact_version) or ".." in artifact_version:
@@ -496,6 +531,12 @@ def build_bundle(debs, checkout, recipes, provenance, output, now=None):
         if hashlib.sha256(data).hexdigest() != provenance["auxiliaryRecipeSha256"][relative]:
             fail("auxiliary recipe changed")
         source_files["auxiliary/" + relative] = data
+    if component == "php-fpm":
+        # The reachable-source solver and source-only identity/download guards
+        # differ from upstream; a URL to the original build system is not a copy
+        # of those changes. They were independently authenticated before output.
+        for relative in php_prepared.SCRIPTS:
+            source_files["framework/" + relative] = (checkout / relative).read_bytes()
     for name in license_sources:
         source_files["licenses/" + name] = (checkout / "packages/termux-licenses/LICENSES" / name).read_bytes()
     source_files["SOURCE-OFFER.txt"] = (

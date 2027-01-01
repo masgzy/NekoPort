@@ -15,6 +15,21 @@
     }
   },
   "components": {
+    "php-fpm": {
+      "branch": "8.5",
+      "sourceRoot": "php",
+      "sourceRoots": ["php", "dash", "sed", "coreutils"],
+      "runtimeRoots": ["php", "php-fpm", "php-gd", "php-sodium", "dash", "sed", "coreutils"],
+      "upstreamVersion": "8.5.14",
+      "recipeVersion": "8.5.14",
+      "recipeRevision": 2,
+      "packageVersion": "8.5.14-2",
+      "sourceUrl": "https://github.com/php/php-src/archive/refs/tags/php-8.5.14.tar.gz",
+      "sourceSha256": "d0adc061d393462c185bdea1cb597ae96670b7e18bb4968da0d7be0910fd8292",
+      "supportStatus": "active",
+      "supportCheckedAt": "2027-01-01",
+      "supportUntil": "2027-12-31"
+    },
     "apache2": {
       "branch": "2.4",
       "upstreamVersion": "2.4.72",

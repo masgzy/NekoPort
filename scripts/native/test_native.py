@@ -16,6 +16,7 @@ import prepare
 
 PREFIX = "/data/data/io.github.masgzy.nekoport/files/runtime/usr"
 BAKED = PREFIX[1:]
+SMOKE_COMPONENTS = ("lighttpd", "nginx", "pure-ftpd", "apache2")
 
 
 def elf(arch="aarch64"):
@@ -64,7 +65,9 @@ def write_smoke_fixture(output, component="lighttpd", pure_pw_bytes=None, apache
     """Use the real producer/schema unmodified for consumer interoperability."""
     with tempfile.TemporaryDirectory(prefix="nekoport-native-fixture-") as temp:
         root = Path(temp)
-        if component not in bundle.EXECUTABLES:
+        # PHP's dedicated fixture additionally needs independently authenticated
+        # prepared sources; this legacy helper must not fabricate those pins.
+        if component not in SMOKE_COMPONENTS:
             raise ValueError("unsupported fixture component")
         recipes = json.loads((Path(__file__).resolve().parents[2] / "native/recipes.json").read_text())
         entries = {BAKED + "/bin/" + component: elf(),
@@ -423,7 +426,7 @@ if __name__ == "__main__":
         import argparse
         parser = argparse.ArgumentParser()
         parser.add_argument("--write-smoke-fixture", type=Path, required=True)
-        parser.add_argument("--component", choices=sorted(bundle.EXECUTABLES), default="lighttpd")
+        parser.add_argument("--component", choices=SMOKE_COMPONENTS, default="lighttpd")
         args = parser.parse_args()
         destination = args.write_smoke_fixture
         write_smoke_fixture(destination, args.component)
