@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 import subprocess
 
+import util_linux_variant
+
 SHA = re.compile(r"[0-9a-f]{64}\Z")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 
@@ -79,6 +81,11 @@ def prepare(checkout, recipes, application_id, arch, image_digest, output, compo
     component = recipes["components"][component_name]
     validate_recipe_pin(text, component)
     recipe_sha = digest_tree(recipe.parent)
+    source_variants = {}
+    if component_name == "apache2":
+        # libuuid is selected without its util-linux parent binary package.
+        # Its own source-derived notices must survive the subpackage split.
+        source_variants["util-linux"] = util_linux_variant.apply_variant(checkout)
     env = dict(os.environ, TERMUX_ARCH=arch, TERMUX_ON_DEVICE_BUILD="false")
     order = subprocess.check_output(
         ["python3", "scripts/buildorder.py", "packages/" + component_name, "packages", "root-packages", "x11-packages"],
@@ -142,6 +149,7 @@ termux_download_deb_pac() { termux_error_exit "NekoPort: prebuilt target depende
                                 for p in [props, dependencies, ca_recipe]},
     }
     if component_name == "apache2":
+        provenance["sourceVariants"] = source_variants
         provenance["auxiliaryRecipeFiles"] = ["x11-packages/" + name + "/build.sh"
                                               for name in ["kitty", "alacritty", "foot"]]
     source_names = names | set(recipes["toolchainRuntimeExceptions"])

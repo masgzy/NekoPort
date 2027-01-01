@@ -108,6 +108,10 @@ jobs:
           path: termux-packages
           fetch-depth: 1
           persist-credentials: false
+      - name: Test license-only subpackage transform against pinned source recipes
+        env:
+          NEKOPORT_TERMUX_FIXTURE: ${{ github.workspace }}/termux-packages
+        run: python3 -m unittest discover -s scripts/native -p 'test_util_linux_variant.py' -v
       - name: Pin image and record host image identity
         run: |
           mkdir -p artifacts
