@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "scope": "local extra-source persistence and partial archive audit; no PHP native build",
+  "producerBaseCommit": "30024aa2a273c0241a5db0a50e48932f4ef75761",
+  "evaluatedProducerFileSha256": {
+    "cargo_source_offer.py": "67afd926582f32129fe5cdab32a65ee23f55d88ed4ec954d01a751bd7fdbaeef",
+    "extra_source_offer.py": "dbe7e202ee6db459bb803c9418e135924163d8df1a66186eeecd1777b4813fb1",
+    "php_prepare.py": "4325dea8dde229db93128a67da1123c54f113b92976a100cdfd0574c0a3185de",
+    "source_offer_variant.py": "44523a7bcc1da10d3de023b7725d9440238b5576df7c51fee26a5cd50f6c6b31"
+  },
+  "termuxCommit": "c4325fc626f8ebf36f2ae1d6265fcc7f4e884645",
+  "registryArchiveCount": 271,
+  "registryArchiveBytes": 47072738,
+  "registryArchivesComplete": true,
+  "crateNoticeFileCount": 494,
+  "cratesWithoutDiscoveredNoticeFilenames": [
+    "anes 0.1.6",
+    "difflib 0.4.0",
+    "profiling 1.0.16",
+    "profiling-procmacros 1.0.16",
+    "r-efi 5.2.0",
+    "simd_helpers 0.1.0",
+    "valuable 0.1.1",
+    "winapi-i686-pc-windows-gnu 0.4.0",
+    "winapi-x86_64-pc-windows-gnu 0.4.0",
+    "wit-bindgen-rt 0.39.0"
+  ],
+  "crateDownloads": "official static.crates.io original bytes checked against fixed Cargo.lock; Cargo was not executed",
+  "partialArchive": {
+    "name": "partial-extra-sources.tar.gz",
+    "sha256": "72d2236d75b3159a79738cbe7f2736a7e247e76dc33c73dee73088e0d94b41c0",
+    "size": 56453509,
+    "logicalRegularBytes": 87085296,
+    "regularFiles": 2374,
+    "headers": 2550,
+    "ustarRegularDirectoriesOnly": true,
+    "allRegularBytesRechecked": true,
+    "boundToNativeRuntimeRelease": false,
+    "uploaded": false
+  },
+  "localTests": {
+    "python": {"passed": 282, "skipped": 0, "resourceWarningIsError": true},
+    "kotlinJvm": {"passed": 148, "phpDebAndElfSynthetic": true, "androidBoundaryStubs": true},
+    "actualOuterPrepareApplicationIds": ["io.github.masgzy.nekoport", "io.github.masgzy.nekoport.ci"],
+    "independentPreparedReplayPassed": true,
+    "historicalPreparedEvidenceRejected": true,
+    "generatedRecipeBashSyntaxPassed": true,
+    "exact61SourceGraphs": ["aarch64", "arm", "x86_64", "i686"]
+  },
+  "knownTargetSourceGap": {
+    "component": "Rust Android target standard library",
+    "fixedFrameworkInstallsPrebuiltTargetStd": true,
+    "coveredByHostToolException": false,
+    "sourceBuiltTargetStdVerified": false,
+    "finalLinkGraphObserved": false,
+    "action": "keep PHP native CI disabled; fix and verify source-built target std without enlarging NDK-only exception"
+  },
+  "sourceOfferComplete": false,
+  "sourceOfferPackagedForNativeCandidate": false,
+  "staticLibsepolRelinkingMaterialsArranged": false,
+  "legalApproval": false,
+  "cargoExecuted": false,
+  "nativeBuildPerformed": false,
+  "deviceTested": false,
+  "phpNativeCiEnabled": false,
+  "productionKeysChanged": false,
+  "mainChanged": false,
+  "published": false,
+  "verified": false
+}

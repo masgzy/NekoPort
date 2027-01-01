@@ -7,7 +7,8 @@ original 61 recipe trees plus three auxiliary files before the first transform.
 It accepts neither caller pins nor caller variant evidence. Already-prepared
 trees fail the original pins, even if someone made Git report a clean tree.
 
-Only the reviewed PHP, same-source notices, support-source, libyuv and solver variants run.
+Only the reviewed PHP, notices, support-source, libyuv, source persistence and
+solver variants run.
 The four source roots are traversed AFTER transformation through the checkout's
 normal buildorder entrypoint, never the original whole-repository resolver.
 The union must equal all 61 audited sources, including the NDK libc++ exception;
@@ -32,6 +33,7 @@ import php_notices_variant
 import php_profile
 import php_variant
 import source_graph_variant
+import source_offer_variant
 import support_source_variant
 
 
@@ -73,6 +75,7 @@ def _apply_variants(root):
     variants["support"] = support_source_variant.apply_variant(
         root, names=("libandroid-selinux", "librav1e"))
     variants["libyuv"] = libyuv_source_variant.apply_variant(root)
+    variants["sourceOffer"] = source_offer_variant.apply_variant(root)
     variants["sourceGraph"] = source_graph_variant.apply_variant(root)
     return variants
 

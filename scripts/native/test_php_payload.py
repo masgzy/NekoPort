@@ -16,9 +16,9 @@ import prepare
 from test_native import BAKED, PREFIX, elf, make_deb
 
 PREPARED = Path(os.environ.get("NEKOPORT_PHP_PREPARED_CHECKOUT",
-    "/root/workspace/NekoPort-validation/termux-php-producer-release-prepare-check"))
+    "/root/workspace/NekoPort-validation/termux-php-source-offer-release-prepare-check"))
 PREPARED_PROVENANCE = Path(os.environ.get("NEKOPORT_PHP_PREPARED_PROVENANCE",
-    "/root/workspace/NekoPort-validation/php-producer-release-prepare-evidence/provenance.json"))
+    "/root/workspace/NekoPort-validation/php-source-offer-release-prepare-evidence/provenance.json"))
 
 def fixture_files(arch="aarch64"):
     files = {path: b"runtime data\n" for path in payload.CONFIG_FILES | payload.REQUIRED_DATA}

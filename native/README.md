@@ -35,7 +35,10 @@ Pure-FTPd、Apache 的 ci/aarch64 也已实编并通过离线消费端校验。P
 - PHP-FPM `8.5.14-2` 仅接入本地 producer 准备/打包与合同测试，**尚未启用原生 CI**。
   固定四 source roots、七 runtime roots 和十条命令；独立重放原 Git 对象与完整变体链，
   不接受调用方自报 after-hash 认证配方。PHP 各子包独立携带同源许可声明、保留
-  字体/终端/DNS 配置及编译路径所需的 usr/tmp；完整额外源码/Cargo 来源归档仍待完成。
+  字体/终端/DNS 配置及编译路径所需的 usr/tmp。现已接入三份额外固定源的持久化，
+  并离线核验完整锁中的 271 份原 crate；[本轮额外源审计](validation-php-extra-sources-20270101.md)
+  仍非完整 source offer。新发现 Rust 设置下载 Android target std，不能算 host
+  例外；目标标准库源码构建、完整上游归档和静态 libsepol 重链接仍未验证。
 - 两种 applicationId：`io.github.masgzy.nekoport`、`io.github.masgzy.nekoport.ci`。
   每个 ABI 使用独立 job 和全新容器，绝不混用两种产物/旧 prefix/构建标记。
 - 四 ABI：`aarch64`、`arm`、`x86_64`、`i686`；Termux 工具链默认构建 API 24，
@@ -142,7 +145,8 @@ recipes 与测试，再重做维护及真机验证；不能简单 export 版本�
 python3 -m unittest discover -s scripts/native -p 'test_native.py' -v
 ```
 
-需要 Python 3.10+ 和 `dpkg --compare-versions`。fixture 测试不访问网络、不需要
+需要 Python 3.10+ 和 `dpkg --compare-versions`；PHP Cargo 源码收集器另明确要求
+Python 3.11+ 的 stdlib tomllib，不做弱解析降级。fixture 测试不访问网络、不需要
 Docker/NDK，不会执行 native 程序。本机未执行 native 编译；远程第二轮
 ci/aarch64 已取得真实候选包，并通过本地 Kotlin 消费端离线校验，未完成真机验证。
 

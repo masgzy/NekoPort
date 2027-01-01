@@ -63,12 +63,13 @@ class PrepareProfileTests(unittest.TestCase):
             profile, "validate_pristine_auxiliary", side_effect=self._aux))
         self.variants = {}
         self.evidence = {key: {"trustedFunction": key, "deviceTested": False}
-                         for key in ("php", "phpNotices", "support", "libyuv", "sourceGraph")}
+                         for key in ("php", "phpNotices", "support", "libyuv", "sourceOffer", "sourceGraph")}
         for module, key in (
                 (prepare.php_variant, "php"),
                 (prepare.php_notices_variant, "phpNotices"),
                 (prepare.support_source_variant, "support"),
                 (prepare.libyuv_source_variant, "libyuv"),
+                (prepare.source_offer_variant, "sourceOffer"),
                 (prepare.source_graph_variant, "sourceGraph")):
             self.variants[key] = self.stack.enter_context(mock.patch.object(
                 module, "apply_variant", side_effect=self._variant(key)))
@@ -109,7 +110,8 @@ class PrepareProfileTests(unittest.TestCase):
         self.assertEqual(kwargs["env"]["TERMUX_PACKAGE_LIBRARY"], "bionic")
         self.assertIs(kwargs["text"], True)
         self.assertEqual([event for event in self.events if event.startswith("variant:")],
-                         ["variant:php", "variant:phpNotices", "variant:support", "variant:libyuv", "variant:sourceGraph"])
+                         ["variant:php", "variant:phpNotices", "variant:support", "variant:libyuv",
+                          "variant:sourceOffer", "variant:sourceGraph"])
         self.events.append("solver:" + root)
         result = self.orders[root]
         if isinstance(result, BaseException):
@@ -130,7 +132,7 @@ class PrepareProfileTests(unittest.TestCase):
             write.assert_not_called()
         self.assertEqual(self.events, ["git:commit", "git:pristine", "pins:61+3", "auxiliary",
                                       "variant:php", "variant:phpNotices", "variant:support", "variant:libyuv",
-                                      "variant:sourceGraph", "solver:php", "solver:dash",
+                                      "variant:sourceOffer", "variant:sourceGraph", "solver:php", "solver:dash",
                                       "solver:sed", "solver:coreutils"])
         self.assertEqual(len(result["sourceNames"]), 61)
         self.assertEqual(result["sourceNames"], sorted(EXPECTED_SOURCES))
@@ -151,6 +153,7 @@ class PrepareProfileTests(unittest.TestCase):
         self.variants["support"].assert_called_once_with(
             self.root, names=("libandroid-selinux", "librav1e"))
         self.variants["libyuv"].assert_called_once_with(self.root)
+        self.variants["sourceOffer"].assert_called_once_with(self.root)
         self.variants["sourceGraph"].assert_called_once_with(self.root)
 
     def test_all_four_abis_and_host_environment_isolation(self):
@@ -325,7 +328,8 @@ class RealPrepareIntegrationTests(unittest.TestCase):
         result = prepare.prepare_profile(root, "aarch64")
         self.assertEqual(result["sourceNames"], sorted(EXPECTED_SOURCES))
         self.assertEqual(list(result["buildOrders"]), list(ROOTS))
-        self.assertEqual(set(result["sourceVariants"]), {"php", "phpNotices", "support", "libyuv", "sourceGraph"})
+        self.assertEqual(set(result["sourceVariants"]),
+                         {"php", "phpNotices", "support", "libyuv", "sourceOffer", "sourceGraph"})
         profile.validate_profile_metadata(result["profile"])
         json.dumps(result)
 

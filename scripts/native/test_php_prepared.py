@@ -66,6 +66,20 @@ class PreparedSourceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "framework differs from replay"):
                 php_prepared.validate_prepared_profile(PREPARED, self.provenance)
 
+    def test_new_source_collector_drift_and_forged_hash_are_rejected(self):
+        real = Path.read_bytes
+        target = PREPARED / "packages/librav1e/nekoport-cargo-source-offer.py"
+        def changed(path):
+            return real(path) + b"\n# unreviewed collector\n" if path == target else real(path)
+        with mock.patch.object(Path, "read_bytes", changed):
+            with self.assertRaisesRegex(ValueError, "differs from independent replay: librav1e"):
+                php_prepared.validate_prepared_profile(PREPARED, self.provenance)
+            bad = copy.deepcopy(self.provenance)
+            bad["sourceRecipeSha256"]["librav1e"] = php_prepared.php_profile._recipe_digest(
+                PREPARED / "packages/librav1e")
+            with self.assertRaisesRegex(ValueError, "transformed recipe evidence mismatch"):
+                php_prepared.validate_prepared_profile(PREPARED, bad)
+
 
 if __name__ == "__main__":
     unittest.main()

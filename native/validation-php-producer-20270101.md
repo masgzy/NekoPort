@@ -1,5 +1,11 @@
 # PHP producer local integration (native CI still disabled)
 
+Historical scope: this record describes the producer integration at `30024aa2`.
+The later extra-source persistence step has separate fresh prepared trees and
+[its own validation record](validation-php-extra-sources-20270101.md), including
+an unresolved Android Rust standard-library source-build gap. Neither step
+establishes a PHP native build or complete corresponding-source offer.
+
 ## Actual checks and exact boundary
 
 The CLI producer now recognizes the fixed `php-fpm` profile: four source roots
