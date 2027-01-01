@@ -35,6 +35,15 @@ jobs:
         env:
           NEKOPORT_NATIVE_FIXTURE: ${{ runner.temp }}/native-contract-fixture
         run: ./gradlew :app:testDebugUnitTest --no-daemon
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: NekoPort-Unit-Test-Reports
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn
       - name: Build Debug APKs
         run: ./gradlew :app:assembleDebug --no-daemon
       - uses: actions/upload-artifact@v7

@@ -5,6 +5,7 @@ import android.util.Log
 import io.github.masgzy.nekoport.core.Engine
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -71,7 +72,9 @@ class NativeRuntimeTest {
         assertFailClosed(context)
     }
 
-    @Test fun legacyInstallAndRepairRefuseNativePresenceBeforeNetworkOrMutation() = runBlocking {
+    // Mockito static mocks are thread-local. install uses Dispatchers.IO, so create
+    // the Log mock on that same dispatcher rather than on the JUnit thread.
+    @Test fun legacyInstallAndRepairRefuseNativePresenceBeforeNetworkOrMutation() = runBlocking(Dispatchers.IO) {
         val context = context()
         legacy(context)
         val marker = File(TermuxRuntime.runtimeRoot(context), "native-journal.json").apply { writeText("interrupted") }
