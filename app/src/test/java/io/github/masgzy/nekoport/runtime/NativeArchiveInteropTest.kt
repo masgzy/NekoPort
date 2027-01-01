@@ -17,14 +17,20 @@ import org.junit.rules.TemporaryFolder
 /** Optional offline contract smoke: the Python producer's actual output, without metadata rewriting.
  * Generate with scripts/native/test_native.py --write-smoke-fixture DIR, then set
  * NEKOPORT_NATIVE_FIXTURE=DIR when running JUnit. Synthetic fixture, not a native build.
+ * NEKOPORT_NATIVE_FIXTURE_PATHS accepts multiple platform-path-separated directories.
  */
 class NativeArchiveInteropTest {
     @get:Rule val temporary = TemporaryFolder()
 
     @Test fun pythonProducerOutputPassesTheActualConsumerBoundary() {
-        val path = System.getenv("NEKOPORT_NATIVE_FIXTURE")
-        assumeTrue("Optional Python producer fixture was not requested", !path.isNullOrBlank())
-        val directory = File(path!!)
+        val paths = System.getenv("NEKOPORT_NATIVE_FIXTURE_PATHS")
+            ?.takeIf { it.isNotBlank() }?.split(File.pathSeparatorChar)
+            ?: listOfNotNull(System.getenv("NEKOPORT_NATIVE_FIXTURE"))
+        assumeTrue("Optional Python producer fixture was not requested", paths.any { it.isNotBlank() })
+        paths.forEachIndexed { index, path -> checkFixture(File(path), index) }
+    }
+
+    private fun checkFixture(directory: File, index: Int) {
         val raw = File(directory, "catalog-fragment.json").readBytes()
         val catalog = Json.decodeFromString(NativeCatalog.serializer(), raw.toString(Charsets.UTF_8))
         val key = KeyPairGenerator.getInstance("RSA").apply { initialize(3072) }.generateKeyPair()
@@ -39,10 +45,13 @@ class NativeArchiveInteropTest {
         assertFalse(NativeCatalogCodec.installable(release, release.applicationId, release.arch, 28,
             Instant.parse(catalog.generatedAt)))
         val archive = File(directory, URI(release.archiveUrl).path.substringAfterLast('/'))
-        val destination = File(temporary.root, "extracted")
+        val destination = File(temporary.root, "extracted-$index")
         val bundle = NativeArchive.extract(archive, destination, release)
         assertEquals(release.id, bundle.releaseId)
         assertTrue(File(destination, "prefix/bin/${release.component}").canExecute())
+        if (release.component == "pure-ftpd") {
+            assertTrue(File(destination, "prefix/bin/pure-pw").canExecute())
+        }
         assertTrue(bundle.packages.values.flatMap { it.files }.none { it.startsWith("prefix/") })
     }
 }

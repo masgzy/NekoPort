@@ -64,10 +64,12 @@ jobs:
       - name: Test offline native producer and prepare contract fixture (no native build)
         run: |
           python3 -m unittest discover -s scripts/native -p 'test_native.py' -v
-          python3 scripts/native/test_native.py --write-smoke-fixture "$RUNNER_TEMP/native-contract-fixture"
+          for component in lighttpd nginx pure-ftpd; do
+            python3 scripts/native/test_native.py --write-smoke-fixture "$RUNNER_TEMP/native-contract-fixture/$component" --component "$component"
+          done
       - name: Unit tests
         env:
-          NEKOPORT_NATIVE_FIXTURE: ${{ runner.temp }}/native-contract-fixture
+          NEKOPORT_NATIVE_FIXTURE_PATHS: ${{ runner.temp }}/native-contract-fixture/lighttpd:${{ runner.temp }}/native-contract-fixture/nginx:${{ runner.temp }}/native-contract-fixture/pure-ftpd
         run: ./gradlew :app:testDebugUnitTest --no-daemon
       - name: Upload unit test reports
         if: always()
