@@ -53,6 +53,31 @@ class NativeArchiveInteropTest {
         if (release.component == "pure-ftpd") {
             assertTrue(File(destination, "prefix/bin/pure-pw").canExecute())
         }
+        if (release.component == "php-fpm") {
+            val roots = setOf("php", "php-fpm", "php-gd", "php-sodium", "dash", "sed", "coreutils")
+            assertTrue(bundle.packages.keys.containsAll(roots))
+            assertEquals(mapOf("php-fpm" to release.packageVersion), bundle.components)
+            for (root in listOf("php", "php-fpm", "php-gd", "php-sodium")) {
+                assertEquals(release.packageVersion, bundle.packages.getValue(root).version)
+            }
+            val commands = setOf("php", "php-fpm", "sh", "dash", "sed", "dirname", "uname",
+                "cat", "mkdir", "chmod").map { "bin/$it" }.toSet()
+            assertEquals(commands, bundle.packages.values.flatMap { it.files }.filter { it.startsWith("bin/") }.toSet())
+            for (path in commands) {
+                val file = File(destination, "prefix/$path")
+                assertTrue(file.canExecute())
+                assertFalse(java.nio.file.Files.isSymbolicLink(file.toPath()))
+                NativeArchive.validateElf(file, release.arch)
+            }
+            assertFalse(File(destination, "prefix/bin/coreutils").exists())
+            for (extension in listOf("gd", "sodium")) {
+                NativeArchive.validateElf(File(destination, "prefix/lib/php/$extension.so"), release.arch)
+                assertArrayEquals("extension=$extension\n".toByteArray(Charsets.UTF_8),
+                    File(destination, "prefix/etc/php/conf.d/$extension.ini").readBytes())
+            }
+            assertTrue(File(destination, "prefix/etc/php-fpm.conf").isFile)
+            assertTrue(File(destination, "prefix/etc/php-fpm.d/www.conf").isFile)
+        }
         assertTrue(bundle.packages.values.flatMap { it.files }.none { it.startsWith("prefix/") })
     }
 }

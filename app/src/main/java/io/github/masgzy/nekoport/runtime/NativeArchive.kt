@@ -105,6 +105,31 @@ internal object NativeArchive {
                     validateElf(File(destination, "prefix/$path"), release.arch)
                 }
             }
+            if (component == "php-fpm") {
+                // The producer materializes safe aliases as regular ELF files; never accept links
+                // or expose the coreutils dispatcher itself as an additional command.
+                val commands = setOf("php", "php-fpm", "sh", "dash", "sed", "dirname", "uname",
+                    "cat", "mkdir", "chmod").map { "bin/$it" }.toSet()
+                require(actual.filter { it.startsWith("bin/") }.toSet() == commands) {
+                    "PHP command set mismatch"
+                }
+                for (path in commands) validateElf(File(destination, "prefix/$path"), release.arch)
+                for (extension in listOf("gd", "sodium")) {
+                    val library = "lib/php/$extension.so"
+                    val ini = "etc/php/conf.d/$extension.ini"
+                    require(library in actual) { "missing PHP extension: $extension" }
+                    validateElf(File(destination, "prefix/$library"), release.arch)
+                    val config = File(destination, "prefix/$ini")
+                    val content = "extension=$extension\n".toByteArray(Charsets.UTF_8)
+                    require(ini in actual && config.length() == content.size.toLong() &&
+                        config.readBytes().contentEquals(content)) {
+                        "invalid PHP extension configuration: $extension"
+                    }
+                }
+                for (path in listOf("etc/php-fpm.conf", "etc/php-fpm.d/www.conf")) {
+                    require(path in actual) { "missing PHP-FPM configuration: $path" }
+                }
+            }
             for (path in actual) {
                 if (path.startsWith("bin/")) {
                     require(File(destination, "prefix/$path").setExecutable(true, true)) {

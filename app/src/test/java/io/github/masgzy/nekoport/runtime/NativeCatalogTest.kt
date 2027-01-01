@@ -63,6 +63,32 @@ class NativeCatalogTest {
         ),
     )
 
+    private fun phpRelease() = release().copy(
+        id = "php-fpm-8.4-arm64-candidate", component = "php-fpm", branch = "8.4",
+        upstreamVersion = "8.4.16", packageVersion = "8.4.16-1",
+        components = mapOf("php-fpm" to "8.4.16-1"), verification = "candidate", verifiedAt = null,
+    )
+
+    private fun phpBundle(): NativeBundle {
+        val release = phpRelease()
+        val version = release.packageVersion
+        return bundle().copy(
+            releaseId = release.id, components = release.components,
+            packages = mapOf(
+                "php-fpm" to NativeBundlePackage(version,
+                    listOf("php (= $version)", "php-gd (= $version)", "php-sodium (= $version)",
+                        "dash", "sed", "coreutils"), listOf("bin/php-fpm")),
+                "php" to NativeBundlePackage(version, listOf("libtest (>= 1.0)"), listOf("bin/php")),
+                "php-gd" to NativeBundlePackage(version, listOf("php (= $version)"), listOf("lib/php/gd.so")),
+                "php-sodium" to NativeBundlePackage(version, listOf("php (= $version)"), listOf("lib/php/sodium.so")),
+                "dash" to NativeBundlePackage("1:0.5.12-3", emptyList(), listOf("bin/dash", "bin/sh")),
+                "sed" to NativeBundlePackage("4.9-1", emptyList(), listOf("bin/sed")),
+                "coreutils" to NativeBundlePackage("9.5-2", emptyList(), listOf("bin/dirname")),
+                "libtest" to NativeBundlePackage("1.0-1", emptyList(), listOf("lib/libtest.so")),
+            ),
+        )
+    }
+
     private fun bytes(catalog: NativeCatalog) = json.encodeToString(catalog).toByteArray(Charsets.UTF_8)
 
     private fun signature(raw: ByteArray, key: KeyPair = signingKey): ByteArray {
@@ -233,6 +259,68 @@ class NativeCatalogTest {
         val decoded = NativeCatalogCodec.decodeBundle(json.encodeToString(original).toByteArray())
         assertEquals(original, decoded)
         NativeCatalogCodec.validateBundle(decoded, release())
+    }
+
+    @Test fun phpFpmCandidateHasOneComponentAndACompleteFixedRuntimeProfile() {
+        val release = phpRelease()
+        assertEquals(release, verify(catalog(listOf(release))).releases.single())
+        assertFalse(installable(release))
+        val original = phpBundle()
+        val decoded = NativeCatalogCodec.decodeBundle(json.encodeToString(original).toByteArray())
+        assertEquals(original, decoded)
+        NativeCatalogCodec.validateBundle(decoded, release)
+    }
+
+    @Test fun phpFpmRequiresAllRuntimeRootsEvenWhenDependenciesDoNotMentionThem() {
+        // Required profile roots cannot be bypassed by omitting the producer's Depends edges.
+        val original = phpBundle().let { bundle ->
+            bundle.copy(packages = bundle.packages.mapValues { (_, pkg) -> pkg.copy(depends = emptyList()) })
+        }
+        for (root in listOf("php", "php-fpm", "php-gd", "php-sodium", "dash", "sed", "coreutils")) {
+            rejected { NativeCatalogCodec.validateBundle(original.copy(packages = original.packages - root), phpRelease()) }
+        }
+    }
+
+    @Test fun phpFpmAndItsPhpParentAndExtensionsMustHaveTheExactComponentVersion() {
+        val original = phpBundle().let { bundle ->
+            bundle.copy(packages = bundle.packages.mapValues { (_, pkg) -> pkg.copy(depends = emptyList()) })
+        }
+        for (root in listOf("php", "php-fpm", "php-gd", "php-sodium")) {
+            val changed = original.copy(packages = original.packages +
+                (root to original.packages.getValue(root).copy(version = "8.4.16-2")))
+            rejected { NativeCatalogCodec.validateBundle(changed, phpRelease()) }
+        }
+    }
+
+    @Test fun phpFpmSupportPackagesKeepDebianVersionsAndTheCompleteDependencyClosure() {
+        val original = phpBundle()
+        for (root in listOf("dash", "sed", "coreutils")) {
+            val pkg = original.packages.getValue(root)
+            val invalidVersion = original.copy(packages = original.packages + (root to pkg.copy(version = "bad")))
+            rejected { NativeCatalogCodec.validateBundle(invalidVersion, phpRelease()) }
+            for (dependency in listOf("missing", "libtest (>= 2.0)", "libtest (nonsense)")) {
+                val changed = original.copy(packages = original.packages + (root to pkg.copy(depends = listOf(dependency))))
+                rejected { NativeCatalogCodec.validateBundle(changed, phpRelease()) }
+            }
+            val valid = original.copy(packages = original.packages +
+                (root to pkg.copy(version = "2:0.1~rc1-3", depends = listOf("libtest (>= 1.0~rc1)"))))
+            NativeCatalogCodec.validateBundle(valid, phpRelease())
+        }
+        rejected { NativeCatalogCodec.validateBundle(original.copy(packages = original.packages - "libtest"), phpRelease()) }
+    }
+
+    @Test fun phpFpmCannotMixWithAnyOtherSingletonComponent() {
+        for (other in listOf("apache2", "lighttpd", "nginx", "pure-ftpd")) {
+            val components = phpRelease().components + (other to "1.0")
+            rejected { verify(catalog(listOf(phpRelease().copy(components = components)))) }
+            val mixed = phpBundle().copy(components = components)
+            rejected { NativeCatalogCodec.decodeBundle(json.encodeToString(mixed).toByteArray()) }
+            rejected { NativeCatalogCodec.validateBundle(mixed, phpRelease().copy(components = components)) }
+        }
+        rejected { verify(catalog(listOf(phpRelease().copy(components = emptyMap())))) }
+        val mismatchedVersion = phpRelease().copy(components = mapOf("php-fpm" to "8.4.16-2"))
+        rejected { verify(catalog(listOf(mismatchedVersion))) }
+        rejected { NativeCatalogCodec.validateBundle(phpBundle().copy(components = emptyMap()), phpRelease()) }
     }
 
     @Test fun bundleMetadataMustExactlyMatchRelease() {

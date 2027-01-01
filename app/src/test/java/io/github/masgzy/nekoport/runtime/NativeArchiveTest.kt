@@ -115,6 +115,67 @@ class NativeArchiveTest {
         assertFalse("failed extraction must be removed", destination().exists())
     }
 
+    private val phpCommands = listOf("php", "php-fpm", "sh", "dash", "sed", "dirname", "uname",
+        "cat", "mkdir", "chmod").map { "bin/$it" }
+
+    private fun phpRelease(arch: String = "aarch64") = release(arch).copy(
+        id = "php-fpm-test", component = "php-fpm", branch = "8.4", upstreamVersion = "8.4.16",
+        packageVersion = "8.4.16-1", components = mapOf("php-fpm" to "8.4.16-1"),
+        verification = "candidate", verifiedAt = null,
+    )
+
+    private fun phpPayload(arch: String = "aarch64"): Map<String, ByteArray> =
+        phpCommands.associateWith { elf(arch) } + mapOf(
+            "lib/php/gd.so" to elf(arch), "lib/php/sodium.so" to elf(arch),
+            "etc/php/conf.d/gd.ini" to "extension=gd\n".toByteArray(),
+            "etc/php/conf.d/sodium.ini" to "extension=sodium\n".toByteArray(),
+            "etc/php-fpm.conf" to "include=etc/php-fpm.d/*.conf\n".toByteArray(),
+            "etc/php-fpm.d/www.conf" to "[www]\nlisten=127.0.0.1:9000\n".toByteArray(),
+        )
+
+    private fun phpBundle(release: NativeRelease, payload: Map<String, ByteArray>): NativeBundle {
+        val owners = payload.keys.groupBy { path ->
+            when (path) {
+                "bin/php" -> "php"
+                "bin/php-fpm", "etc/php-fpm.conf", "etc/php-fpm.d/www.conf" -> "php-fpm"
+                "lib/php/gd.so", "etc/php/conf.d/gd.ini" -> "php-gd"
+                "lib/php/sodium.so", "etc/php/conf.d/sodium.ini" -> "php-sodium"
+                "bin/sh", "bin/dash" -> "dash"
+                "bin/sed" -> "sed"
+                else -> "coreutils"
+            }
+        }
+        return bundle(release).copy(packages =
+            listOf("php", "php-fpm", "php-gd", "php-sodium", "dash", "sed", "coreutils").associateWith { name ->
+                val version = if (name.startsWith("php")) release.packageVersion else "1.0-1"
+                val depends = if (name == "php-fpm")
+                    listOf("php", "php-gd", "php-sodium", "dash", "sed", "coreutils") else emptyList()
+                NativeBundlePackage(version, depends, owners[name].orEmpty())
+            })
+    }
+
+    private fun checkPhpPayload(payload: Map<String, ByteArray>, name: String, accepted: Boolean = false,
+        arch: String = "aarch64") {
+        val release = phpRelease(arch)
+        val bundle = phpBundle(release, payload)
+        val archive = archive(tar(listOf(Entry("bundle.json", json.encodeToString(bundle).toByteArray())) +
+            payload.map { (path, data) -> Entry("prefix/$path", data) }))
+        val authenticated = authenticated(archive, release, payload.values.sumOf { it.size.toLong() })
+        val dest = File(temporary.root, name)
+        if (accepted) {
+            assertEquals(bundle, NativeArchive.extract(archive, dest, authenticated))
+            for (path in phpCommands) {
+                assertArrayEquals(payload.getValue(path), File(dest, "prefix/$path").readBytes())
+                assertTrue("materialized command must be executable: $path", File(dest, "prefix/$path").canExecute())
+                assertFalse(Files.isSymbolicLink(File(dest, "prefix/$path").toPath()))
+            }
+            assertFalse(File(dest, "prefix/bin/coreutils").exists())
+        } else {
+            rejected { NativeArchive.extract(archive, dest, authenticated) }
+            assertFalse("failed extraction must be removed: $name", dest.exists())
+        }
+    }
+
     @Test fun extractsAllArchitecturesWithoutExecutingAndMarksBinFilesExecutable() {
         for (arch in listOf("arm", "aarch64", "i686", "x86_64")) {
             val release = release(arch)
@@ -208,6 +269,44 @@ class NativeArchiveTest {
     @Test fun linksDevicesFifosSparseAndHiddenExtensionHeadersAreRejected() {
         for (type in listOf('1', '2', '3', '4', '6', 'S', 'x', 'g', 'L', 'K')) {
             rejectEntries(entries() + Entry("prefix/evil", type = type.code.toByte()))
+        }
+    }
+
+    @Test fun phpFpmAcceptsOnlyTheCompleteMaterializedProfileOnEveryArchitecture() {
+        for (arch in listOf("arm", "aarch64", "i686", "x86_64")) {
+            checkPhpPayload(phpPayload(arch), "php-$arch", accepted = true, arch = arch)
+        }
+    }
+
+    @Test fun phpFpmRequiresShellEveryAliasExtensionIniAndFpmConfiguration() {
+        for ((index, path) in phpPayload().keys.withIndex()) {
+            checkPhpPayload(phpPayload() - path, "php-missing-$index")
+        }
+    }
+
+    @Test fun phpFpmValidatesEveryCommandAndExtensionAsCorrectArchitectureElf() {
+        val binaries = phpCommands + listOf("lib/php/gd.so", "lib/php/sodium.so")
+        for ((index, path) in binaries.withIndex()) {
+            checkPhpPayload(phpPayload() + (path to elf("x86_64")), "php-abi-$index")
+            checkPhpPayload(phpPayload() + (path to "not an ELF binary".toByteArray()), "php-not-elf-$index")
+        }
+    }
+
+    @Test fun phpFpmExtensionIniContentsMustMatchExactly() {
+        for (extension in listOf("gd", "sodium")) {
+            val contents = listOf("", "extension=$extension", "extension=$extension\r\n",
+                " extension=$extension\n", "extension=$extension\n\n", "extension=other\n",
+                "extension=$extension.so\n", "\uFEFFextension=$extension\n")
+            for ((index, content) in contents.withIndex()) {
+                checkPhpPayload(phpPayload() + ("etc/php/conf.d/$extension.ini" to content.toByteArray()),
+                    "php-ini-$extension-$index")
+            }
+        }
+    }
+
+    @Test fun phpFpmRejectsAdditionalBinFilesIncludingCoreutilsDispatcher() {
+        for ((index, path) in listOf("bin/coreutils", "bin/helper", "bin/nested/command").withIndex()) {
+            checkPhpPayload(phpPayload() + (path to elf()), "php-extra-bin-$index")
         }
     }
 
