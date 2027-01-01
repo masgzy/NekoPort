@@ -79,6 +79,7 @@ internal object NativeCatalogCodec {
     private const val MAX_SIGNATURE_BYTES = 16 * 1024
     private const val APP_ID = "io.github.masgzy.nekoport"
     private val architectures = setOf("aarch64", "arm", "x86_64", "i686")
+    private val components = setOf("lighttpd", "nginx")
     private val sha256 = Regex("[0-9a-f]{64}")
     private val commit = Regex("[0-9a-f]{40}")
     private val identifier = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -188,7 +189,7 @@ internal object NativeCatalogCodec {
     private fun validateRelease(release: NativeRelease, now: Instant) {
         safeIdentifier(release.id, "release id")
         safeIdentifier(release.branch, "branch")
-        require(release.component == "lighttpd") { "unsupported native component" }
+        require(release.component in components) { "unsupported native component" }
         version(release.upstreamVersion)
         version(release.packageVersion)
         target(release.applicationId, release.arch, release.prefix)
@@ -206,7 +207,7 @@ internal object NativeCatalogCodec {
         validateArchiveUrl(release.archiveUrl)
         require(sha256.matches(release.archiveSha256)) { "invalid archive SHA256" }
         require(release.archiveBytes > 0 && release.unpackedBytes > 0) { "invalid archive sizes" }
-        require(release.components == mapOf("lighttpd" to release.packageVersion)) { "unsupported component mapping" }
+        require(release.components == mapOf(release.component to release.packageVersion)) { "unsupported component mapping" }
     }
 
     private fun validateBundleStructure(bundle: NativeBundle) {
@@ -214,7 +215,7 @@ internal object NativeCatalogCodec {
         safeIdentifier(bundle.releaseId, "release id")
         target(bundle.applicationId, bundle.arch, bundle.prefix)
         provenance(bundle.termuxCommit, bundle.recipeSha256)
-        require(bundle.components.keys == setOf("lighttpd")) { "unsupported component mapping" }
+        require(bundle.components.size == 1 && bundle.components.keys.single() in components) { "unsupported component mapping" }
         bundle.components.values.forEach(::version)
         require(bundle.packages.isNotEmpty()) { "empty bundle packages" }
         val owners = hashSetOf<String>()

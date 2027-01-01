@@ -92,19 +92,19 @@
 
     <!-- Runtime -->
     <string name="native_runtime_title">原生运行时 · 第一阶段</string>
-    <string name="native_runtime_scope">仅提供第一方 Lighttpd 完整 bundle（含依赖），不含 PHP、Nginx、Apache、MariaDB、FTP 等其他组件。不会自动联网检查原生产物。</string>
+    <string name="native_runtime_scope">第一方单组件完整 bundle（含依赖），当前候选范围为 Lighttpd 或 Nginx，不含 PHP、Apache、MariaDB、FTP。候选不可安装，不支持组件混装。不会自动联网检查原生产物。</string>
     <string name="native_runtime_policy">仅支持首次安装，不迁移旧运行时、不自动跨分支更新。手动检查后，可选择各受支持分支最新的 verified（已验证）版本。</string>
     <string name="native_runtime_legacy">检测到旧版 Termux 组件：请先自行备份站点、配置与数据库，再全部卸载旧组件，之后才能安装原生运行时。不会自动迁移或混装。</string>
     <string name="native_runtime_installed">已检测到原生运行时。第一阶段不支持更新或重复安装；安装操作已禁用，可在下方全部卸载。</string>
-    <string name="native_runtime_source">组件来源：第一方原生 Lighttpd bundle。为避免混装，已隐藏 Termux 的逐包安装、更新与卸载操作；如需清理原生运行时，请全部卸载。</string>
+    <string name="native_runtime_source">组件来源：第一方原生单组件 bundle。为避免混装，已隐藏 Termux 的逐包安装、更新与卸载操作；如需清理原生运行时，请全部卸载。</string>
     <string name="native_runtime_check">检查可安装的原生产物</string>
     <string name="native_runtime_checking">正在下载并验证原生目录…</string>
     <string name="native_runtime_installing">正在重新验签、下载并安装原生运行时…</string>
     <string name="native_runtime_empty">暂无适用于此设备的可安装产物。仅显示受支持分支的最新 verified 版本；candidate（候选）产物不可安装。</string>
-    <string name="native_runtime_release">安装 Lighttpd · %1$s 分支 · v%2$s（包 %3$s）</string>
+    <string name="native_runtime_release">安装 %1$s · %2$s 分支 · v%3$s（包 %4$s）</string>
     <string name="native_runtime_failed">原生运行时操作失败：%1$s</string>
     <string name="native_runtime_confirm_title">确认首次安装原生运行时</string>
-    <string name="native_runtime_confirm">将联网重新验签并下载 Lighttpd %1$s 分支 v%2$s（包 %3$s）的完整 bundle 及依赖。第一阶段不含 PHP 等其他组件，仅支持首次安装；不会迁移旧运行时，也不会自动跨分支更新。若曾使用旧组件，请先自行备份并全部卸载。确定安装？</string>
+    <string name="native_runtime_confirm">将联网重新验签并下载 %1$s %2$s 分支 v%3$s（包 %4$s）的完整 bundle 及依赖。仅安装所选单组件，不含 PHP 等其他组件，仅支持首次安装；不会迁移旧运行时、混装第二组件或自动跨分支更新。若曾使用旧组件，请先自行备份并全部卸载。确定安装？</string>
     <string name="native_runtime_confirm_install">确认下载并安装</string>
     <string name="runtime_title">服务器组件</string>
     <string name="runtime_ready">已就绪</string>

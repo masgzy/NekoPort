@@ -106,6 +106,7 @@ internal fun NativeRuntimeCard() {
                     NekoTextButton(
                         text = stringResource(
                             R.string.native_runtime_release,
+                            release.component,
                             release.branch,
                             release.upstreamVersion,
                             release.packageVersion,
@@ -141,6 +142,7 @@ internal fun NativeRuntimeCard() {
             title = stringResource(R.string.native_runtime_confirm_title),
             summary = stringResource(
                 R.string.native_runtime_confirm,
+                release.component,
                 release.branch,
                 release.upstreamVersion,
                 release.packageVersion,

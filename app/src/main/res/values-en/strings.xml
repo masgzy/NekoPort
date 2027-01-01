@@ -88,19 +88,19 @@
 
     <!-- Runtime -->
     <string name="native_runtime_title">Native runtime · Phase 1</string>
-    <string name="native_runtime_scope">First-party complete Lighttpd bundle with dependencies only. No PHP, Nginx, Apache, MariaDB, FTP or other components. Native releases are never checked automatically.</string>
+    <string name="native_runtime_scope">First-party single-component bundle with dependencies. Current candidates cover Lighttpd or Nginx, not PHP, Apache, MariaDB or FTP. Candidates cannot be installed; mixing components is unsupported. Native releases are never checked automatically.</string>
     <string name="native_runtime_policy">First installation only. No legacy migration or automatic cross-branch updates. Check manually to choose the latest verified release of each supported branch.</string>
     <string name="native_runtime_legacy">Legacy Termux components detected. Back up your sites, configuration and databases yourself, then uninstall all legacy components before installing the native runtime. No automatic migration or mixed installation.</string>
     <string name="native_runtime_installed">Native runtime detected. Phase 1 does not support updates or reinstallation; installation is disabled. Use Uninstall all below to remove it.</string>
-    <string name="native_runtime_source">Source: first-party native Lighttpd bundle. Termux per-package installation, update and removal actions are hidden to prevent mixing. Use Uninstall all to remove the native runtime.</string>
+    <string name="native_runtime_source">Source: first-party native single-component bundle. Termux per-package installation, update and removal actions are hidden to prevent mixing. Use Uninstall all to remove the native runtime.</string>
     <string name="native_runtime_check">Check installable native releases</string>
     <string name="native_runtime_checking">Downloading and verifying native catalog…</string>
     <string name="native_runtime_installing">Re-verifying, downloading and installing native runtime…</string>
     <string name="native_runtime_empty">No installable releases for this device. Only the latest verified release of each supported branch is shown; candidate builds cannot be installed.</string>
-    <string name="native_runtime_release">Install Lighttpd · %1$s branch · v%2$s (package %3$s)</string>
+    <string name="native_runtime_release">Install %1$s · %2$s branch · v%3$s (package %4$s)</string>
     <string name="native_runtime_failed">Native runtime operation failed: %1$s</string>
     <string name="native_runtime_confirm_title">Confirm first native installation</string>
-    <string name="native_runtime_confirm">Re-verify online and download the complete Lighttpd %1$s branch v%2$s (package %3$s) bundle and dependencies? Phase 1 excludes PHP and other components and supports first installation only. No legacy migration or automatic cross-branch updates. If you used legacy components, back up your data yourself and uninstall them all first.</string>
+    <string name="native_runtime_confirm">Re-verify online and download the complete %1$s %2$s branch v%3$s (package %4$s) bundle and dependencies? Only the selected component is included, not PHP or other components. First installation only: no legacy migration, adding a second component or automatic cross-branch updates. If you used legacy components, back up your data yourself and uninstall them all first.</string>
     <string name="native_runtime_confirm_install">Confirm download and install</string>
     <string name="runtime_title">Server components</string>
     <string name="runtime_ready">Ready</string>

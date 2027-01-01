@@ -3,6 +3,10 @@ name: Native runtime candidates (manual only)
 on:
   workflow_call:
     inputs:
+      component:
+        type: string
+        default: lighttpd
+        required: false
       architecture:
         type: string
         required: true
@@ -14,6 +18,12 @@ on:
         required: true
   workflow_dispatch:
     inputs:
+      component:
+        description: Audited source recipe (candidate only, not lifecycle certification)
+        type: choice
+        options: [lighttpd, nginx]
+        default: lighttpd
+        required: true
       architecture:
         description: Target architecture
         type: choice
@@ -46,11 +56,13 @@ jobs:
           ARCH: ${{ inputs.architecture }}
           APP: ${{ inputs.application }}
           DIGEST: ${{ inputs.builder_digest }}
+          COMPONENT: ${{ inputs.component }}
         run: |
           python3 - <<'PY'
           import json, os, re
           digest = os.environ['DIGEST']
           assert re.fullmatch(r'sha256:[0-9a-f]{64}', digest), 'Exact official image digest required; no latest fallback'
+          assert os.environ['COMPONENT'] in ['lighttpd', 'nginx']
           supported = ['aarch64', 'arm', 'x86_64', 'i686']
           selected = os.environ['ARCH']
           assert selected == 'all' or selected in supported
@@ -73,6 +85,7 @@ jobs:
         arch: ${{ fromJSON(needs.plan.outputs.arches) }}
         application_id: ${{ fromJSON(needs.plan.outputs.application_ids) }}
     env:
+      COMPONENT: ${{ inputs.component }}
       APPLICATION_ID: ${{ matrix.application_id }}
       ARCH: ${{ matrix.arch }}
       BUILDER_DIGEST: ${{ inputs.builder_digest }}
@@ -106,13 +119,13 @@ jobs:
         run: |
           python3 scripts/native/prepare.py --checkout termux-packages \
             --recipes native/recipes.json --application-id "$APPLICATION_ID" \
-            --arch "$ARCH" --builder-digest "$BUILDER_DIGEST" --output artifacts
+            --arch "$ARCH" --builder-digest "$BUILDER_DIGEST" --output artifacts --component "$COMPONENT"
       - name: Build component and dependencies (NDK libc++ exception recorded)
         working-directory: termux-packages
         run: |
           set -euo pipefail
           ./scripts/run-docker.sh env TERMUX_INSTALL_DEPS=false \
-            ./build-package.sh -F -a "$ARCH" --library bionic lighttpd \
+            ./build-package.sh -F -a "$ARCH" --library bionic "$COMPONENT" \
             2>&1 | tee ../artifacts/build.log
           ./scripts/run-docker.sh bash -euo pipefail -c \
             'printf "NDK source.properties\n"; cat "$HOME/lib/android-ndk-r30/source.properties"; printf "NDK target clang\n"; "$HOME/lib/android-ndk-r30/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version; printf "Host clang\n"; /usr/lib/llvm-21/bin/clang --version; printf "Build host\n"; uname -a' \
@@ -128,7 +141,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: native-candidate-${{ matrix.application_id }}-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: native-candidate-${{ inputs.component }}-${{ matrix.application_id }}-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/
           retention-days: 14
           if-no-files-found: error

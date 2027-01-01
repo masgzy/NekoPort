@@ -23,12 +23,18 @@ on:
         options: [ci, release, all]
         default: ci
         required: false
+      native_component:
+        description: Audited native candidate component
+        type: choice
+        options: [lighttpd, nginx]
+        default: lighttpd
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}-${{ inputs.native_application || 'apk' }}-${{ inputs.native_architecture || 'default' }}
+  group: ci-${{ github.ref }}-${{ inputs.native_component || 'apk' }}-${{ inputs.native_application || 'apk' }}-${{ inputs.native_architecture || 'default' }}
   cancel-in-progress: true
 
 jobs:
@@ -38,6 +44,7 @@ jobs:
     with:
       architecture: ${{ inputs.native_architecture || 'aarch64' }}
       application: ${{ inputs.native_application || 'ci' }}
+      component: ${{ inputs.native_component || 'lighttpd' }}
       builder_digest: ${{ inputs.native_builder_digest }}
 
   build:

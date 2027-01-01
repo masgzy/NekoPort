@@ -15,6 +15,16 @@
     }
   },
   "components": {
+    "nginx": {
+      "branch": "1.31",
+      "upstreamVersion": "1.31.11",
+      "packageVersion": "1.31.11-1",
+      "sourceUrl": "https://nginx.org/download/nginx-1.31.11.tar.gz",
+      "sourceSha256": "70a9423c0adb82c6092ce2aed7b724c0fb5a50ca15749b1be36f5d76eb19915e",
+      "supportStatus": "active",
+      "supportCheckedAt": "2027-01-01",
+      "supportUntil": null
+    },
     "lighttpd": {
       "branch": "1.4",
       "upstreamVersion": "1.4.85",

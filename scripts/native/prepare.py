@@ -43,7 +43,9 @@ def digest_tree(directory):
     return h.hexdigest()
 
 
-def prepare(checkout, recipes, application_id, arch, image_digest, output):
+def prepare(checkout, recipes, application_id, arch, image_digest, output, component_name="lighttpd"):
+    if component_name not in {"lighttpd", "nginx"}:
+        fail("unsupported component")
     if application_id not in recipes["applicationIds"]:
         fail("unsupported applicationId")
     if arch not in recipes["architectures"] or not DIGEST.fullmatch(image_digest):
@@ -53,27 +55,27 @@ def prepare(checkout, recipes, application_id, arch, image_digest, output):
         fail("Termux checkout commit mismatch")
     if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=checkout):
         fail("Termux tracked tree must be pristine")
-    recipe = checkout / "packages/lighttpd/build.sh"
+    recipe = checkout / "packages" / component_name / "build.sh"
     text = recipe.read_text()
-    component = recipes["components"]["lighttpd"]
+    component = recipes["components"][component_name]
     for expected in ['TERMUX_PKG_VERSION="' + component["upstreamVersion"] + '"',
                      'TERMUX_PKG_REVISION=1', 'TERMUX_PKG_SHA256=' + component["sourceSha256"]]:
         if expected not in text.splitlines():
-            fail("lighttpd source/version pin mismatch")
+            fail(component_name + " source/version pin mismatch")
     recipe_sha = digest_tree(recipe.parent)
     env = dict(os.environ, TERMUX_ARCH=arch, TERMUX_ON_DEVICE_BUILD="false")
     order = subprocess.check_output(
-        ["python3", "scripts/buildorder.py", "packages/lighttpd", "packages", "root-packages", "x11-packages"],
+        ["python3", "scripts/buildorder.py", "packages/" + component_name, "packages", "root-packages", "x11-packages"],
         cwd=checkout, env=env, text=True)
-    names = {"lighttpd"}
+    names = {component_name}
     for line in order.splitlines():
         fields = line.split()
         if len(fields) != 2 or not fields[1].startswith("packages/"):
             fail("unsupported source dependency: " + line)
         names.add(fields[0])
     # Audit boundary: adding a recipe requires reviewing its complete source path.
-    audited = {"lighttpd", "libandroid-glob", "libandroid-spawn", "libbz2", "libcrypt", "libc++",
-               "openssl", "openssl3", "pcre2", "zlib", "ca-certificates"}
+    audited = {"libandroid-glob", "libcrypt", "openssl", "openssl3", "pcre2", "zlib", "ca-certificates"}
+    audited |= {"lighttpd", "libandroid-spawn", "libbz2", "libc++"} if component_name == "lighttpd" else {"nginx"}
     unsupported = names - audited
     if unsupported:
         fail("unreviewed source dependency: " + ", ".join(sorted(unsupported)))
@@ -105,7 +107,7 @@ termux_download_deb_pac() { termux_error_exit "NekoPort: prebuilt target depende
     prefix = "/data/data/" + application_id + "/files/runtime/usr"
     provenance = {
         "schemaVersion": 1, "termuxCommit": actual, "applicationId": application_id,
-        "arch": arch, "prefix": prefix, "recipeSha256": recipe_sha,
+        "arch": arch, "prefix": prefix, "recipeSha256": recipe_sha, "component": component_name,
         "builderImage": recipes["builderImage"] + "@" + image_digest,
         "sourcePackages": sorted(names - {"libc++"}),
         "toolchainRuntimeExceptions": recipes["toolchainRuntimeExceptions"],
@@ -139,9 +141,10 @@ def main():
     parser.add_argument("--arch", required=True)
     parser.add_argument("--builder-digest", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--component", choices=["lighttpd", "nginx"], default="lighttpd")
     args = parser.parse_args()
     prepare(args.checkout.resolve(), json.loads(args.recipes.read_text()), args.application_id,
-            args.arch, args.builder_digest, args.output)
+            args.arch, args.builder_digest, args.output, args.component)
 
 
 if __name__ == "__main__":

@@ -224,11 +224,12 @@ def link_target(path, entry, baked):
     return resolved
 
 
-def runtime_path(relative):
+def runtime_path(relative, component="lighttpd"):
     # Deliberate runtime allowlist, not a copy of the installed build prefix.
-    return (relative == "bin/lighttpd" or
+    return (relative == "bin/" + component or
             (relative.startswith("lib/") and re.search(r"\.so(?:\.[0-9]+)*$", relative) is not None) or
-            relative.startswith("etc/lighttpd/") or
+            relative.startswith("etc/" + component + "/") or
+            (component == "nginx" and relative.startswith("share/nginx/html/")) or
             relative in {"etc/tls/cert.pem", "etc/tls/openssl.cnf", "etc/tls-3/cert.pem", "etc/tls-3/openssl.cnf",
                          "etc/tls/certs/.nekoport-empty-store"} or
             relative.startswith("share/LICENSES/") or
@@ -236,7 +237,9 @@ def runtime_path(relative):
              re.search(r"(?:copyright|licen[cs]e|copying|notice)", PurePosixPath(relative).name, re.I) is not None))
 
 
-def collect_runtime(packages, closure, prefix, licenses):
+def collect_runtime(packages, closure, prefix, licenses, component="lighttpd"):
+    if component not in {"lighttpd", "nginx"}:
+        fail("unsupported component")
     baked = prefix.removeprefix("/")
     all_entries, owner, files_by_package = {}, {}, {n: [] for n in closure}
     for name in closure:
@@ -291,7 +294,7 @@ def collect_runtime(packages, closure, prefix, licenses):
             resolve(path, allow_directory=True)
     for path in sorted(all_entries):
         relative = path[len(baked) + 1:]
-        if all_entries[path].kind == "dir" or not runtime_path(relative):
+        if all_entries[path].kind == "dir" or not runtime_path(relative, component):
             continue
         data = resolve(path, allow_directory=True)
         if data is None:
@@ -304,7 +307,7 @@ def collect_runtime(packages, closure, prefix, licenses):
                 if not child.startswith(target + "/") or all_entries[child].kind == "dir":
                     continue
                 alias = relative + child[len(target):]
-                if runtime_path(alias):
+                if runtime_path(alias, component):
                     child_data = resolve(child)
                     if alias in output and output[alias] != child_data:
                         fail("directory link content conflict")
@@ -316,8 +319,8 @@ def collect_runtime(packages, closure, prefix, licenses):
     for relative, data in output.items():
         if b"/data/data/com.termux/" in data or b"/data/user/0/com.termux/" in data:
             fail("default Termux prefix leaked: " + relative)
-    if "bin/lighttpd" not in output:
-        fail("missing lighttpd executable")
+    if "bin/" + component not in output:
+        fail("missing " + component + " executable")
     for name in closure:
         if not any(p.startswith("share/doc/") or p.startswith("share/LICENSES/")
                    for p in files_by_package[name]):
@@ -353,7 +356,7 @@ def write_tar(path, files):
                     archive.addfile(entry)
                 for name, data in sorted(files.items()):
                     entry = tarfile.TarInfo(name)
-                    entry.size, entry.mode = len(data), 0o755 if name == "prefix/bin/lighttpd" else 0o644
+                    entry.size, entry.mode = len(data), 0o755 if name.startswith("prefix/bin/") else 0o644
                     try:
                         archive.addfile(entry, io.BytesIO(data))
                     except ValueError as error:
@@ -361,6 +364,9 @@ def write_tar(path, files):
 
 
 def build_bundle(debs, checkout, recipes, provenance, output, now=None):
+    component = provenance.get("component", "lighttpd")
+    if component not in {"lighttpd", "nginx"}:
+        fail("unsupported component")
     app_id, arch = provenance["applicationId"], provenance["arch"]
     if app_id not in APP_IDS or arch not in ARCHES:
         fail("unsupported target")
@@ -375,20 +381,20 @@ def build_bundle(debs, checkout, recipes, provenance, output, now=None):
         if package.name in packages:
             fail("duplicate package artifact: " + package.name)
         packages[package.name] = package
-    closure = dependency_closure(packages, "lighttpd", arch)
-    expected = recipes["components"]["lighttpd"]
-    if packages["lighttpd"].version != expected["packageVersion"]:
+    closure = dependency_closure(packages, component, arch)
+    expected = recipes["components"][component]
+    if packages[component].version != expected["packageVersion"]:
         fail("root package version mismatch")
     allowed = set(provenance["sourcePackages"]) | set(provenance["toolchainRuntimeExceptions"])
     if set(closure) - allowed:
         fail("unreviewed target package in closure")
     payload, package_files, license_sources = collect_runtime(packages, closure, prefix,
-        checkout / "packages/termux-licenses/LICENSES")
+        checkout / "packages/termux-licenses/LICENSES", component)
     for relative, data in payload.items():
-        if relative == "bin/lighttpd" or relative.startswith("lib/"):
+        if relative.startswith("bin/") or relative.startswith("lib/"):
             check_elf(data, arch)
-    components = {"lighttpd": expected["packageVersion"]}
-    release_id = "lighttpd-" + expected["packageVersion"] + "-" + app_id + "-" + arch + "-" + provenance["recipeSha256"][:16]
+    components = {component: expected["packageVersion"]}
+    release_id = component + "-" + expected["packageVersion"] + "-" + app_id + "-" + arch + "-" + provenance["recipeSha256"][:16]
     manifest = {
         "schemaVersion": 1, "releaseId": release_id, "applicationId": app_id,
         "arch": arch, "prefix": prefix, "termuxCommit": recipes["termuxCommit"],
@@ -413,7 +419,7 @@ def build_bundle(debs, checkout, recipes, provenance, output, now=None):
     instant = lambda dt: dt.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     tag = "runtime-" + expected["packageVersion"] + "-" + recipes["termuxCommit"][:12]
     release = {
-        "id": release_id, "component": "lighttpd", "branch": expected["branch"],
+        "id": release_id, "component": component, "branch": expected["branch"],
         "upstreamVersion": expected["upstreamVersion"], "packageVersion": expected["packageVersion"],
         "applicationId": app_id, "arch": arch, "minSdk": recipes["minSdk"], "prefix": prefix,
         "termuxCommit": recipes["termuxCommit"], "recipeSha256": provenance["recipeSha256"],
@@ -446,8 +452,8 @@ def build_bundle(debs, checkout, recipes, provenance, output, now=None):
         source_files["licenses/" + name] = (checkout / "packages/termux-licenses/LICENSES" / name).read_bytes()
     source_files["SOURCE-OFFER.txt"] = (
         "Unsigned candidate, not device verified. Recipes include local sources, patches, upstream URLs and checksums.\n"
-        "Termux build system/source: https://github.com/termux/termux-packages/tree/" + recipes["termuxCommit"] + "\n"
-        "lighttpd upstream source: " + expected["sourceUrl"] + "\n"
+        "Termux build system/source: https://github.com/termux/termux-packages/tree/" + recipes["termuxCommit"] + "\n" +
+        component + " upstream source: " + expected["sourceUrl"] + "\n"
         "NDK libc++ is a toolchain-supplied exception, not source-built here. See provenance.json.\n"
         "Licenses are package-specific; build infrastructure is Apache-2.0.\n").encode()
     write_tar(output / "source-recipes.tar.gz", source_files)

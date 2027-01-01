@@ -1,15 +1,19 @@
-# Native runtime 候选构建（第一阶段：lighttpd）
+# Native runtime 候选构建（分阶段扩展）
 
 这不是 Termux bootstrap，也不安装 Termux APK、终端或包管理器。复用官方
 Termux Android/Bionic 配方，在独立 App 的固定私有目录构建服务器和依赖。
 **所有输出都是 unsigned candidate，不能直接作为正式目录安装；没有真机通过、
-维护周期认证或可重现构建保证。** 当前仅实现 lighttpd，后续引擎需另行审核。
+维护周期认证或可重现构建保证。** 当前已实编 lighttpd；nginx 为新增候选路径，
+其余引擎仍在配方/依赖审核，不代表已全部实现或验证。
 
 ## 固定输入与隔离边界
 
 - 官方仓库固定 commit `c4325fc626f8ebf36f2ae1d6265fcc7f4e884645`；
   lighttpd `1.4.85-1`，上游 tarball SHA-256
   `18de51b393bac4a6827879e1a7ff377c169e414bae92cd245091d80fc2601d13`。
+- nginx `1.31.11-1`，上游 SHA-256
+  `70a9423c0adb82c6092ce2aed7b724c0fb5a50ca15749b1be36f5d76eb19915e`。
+  此为固定上游配方的 mainline 候选，不冒称稳定/LTS 或已确认维护周期。
 - 两种 applicationId：`io.github.masgzy.nekoport`、`io.github.masgzy.nekoport.ci`。
   每个 ABI 使用独立 job 和全新容器，绝不混用两种产物/旧 prefix/构建标记。
 - 四 ABI：`aarch64`、`arm`、`x86_64`、`i686`；Termux 工具链默认构建 API 24，
@@ -49,6 +53,8 @@ GitHub Actions 的 **Native runtime candidates (manual only)** 中选择 app/ABI
 通过已有 **CI** 工作流选择测试分支，并显式填写 `native_builder_digest` 启动同一
 候选工作流；`native_application` 和 `native_architecture` 默认 `ci` / `aarch64`，
 均可显式选择 `all` 来构建两种包名 × 四 ABI 的独立矩阵，跳过 APK 构建、不传递任何 secrets。
+`native_component`（独立工作流为 `component`）显式选择审核过的组件，默认 lighttpd。
+当前仍是单组件完整依赖闭包候选，不能向已装 native runtime 增量混装另一组件。
 该字段留空时仍是原来的 APK CI；push/PR 不会触发原生实编。
 
 工作流只拥有 `contents: read`，仅上传 Actions artifacts，不 publish Release、
@@ -88,7 +94,7 @@ artifact 内含候选 tar、完整摘要/压缩及展开字节数、`bundle.json
 `catalog-fragment.json`、provenance、实际镜像信息、日志、工具链信息和
 `source-recipes.tar.gz`（配方、补丁、本地源码、来源说明、已使用许可证）。
 展开字节数仅是 prefix 下普通文件的逻辑字节总和，不含 bundle.json 或目录开销。
-`recipeSha256` 是按排序路径、长度与内容计算的完整 lighttpd 配方目录摘要，
+`recipeSha256` 是按排序路径、长度与内容计算的当前根组件完整配方目录摘要，
 不是仅 build.sh 的摘要。manifest 的 packages.files 是 usr 相对路径
 （如 `bin/lighttpd`）；仅 tar 路径添加 `prefix/`。归档强制 USTAR，长路径无法
 表示时失败，不降级为 PAX/GNU 扩展格式。

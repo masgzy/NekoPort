@@ -60,19 +60,27 @@ def make_deb(directory, name="lighttpd", version="1.4.85-1", depends="", entries
     return path
 
 
-def write_smoke_fixture(output):
+def write_smoke_fixture(output, component="lighttpd"):
     """Use the real producer/schema unmodified for consumer interoperability."""
     with tempfile.TemporaryDirectory(prefix="nekoport-native-fixture-") as temp:
         root = Path(temp)
-        make_deb(root)
-        recipe_dir = root / "packages/lighttpd"
+        if component not in {"lighttpd", "nginx"}:
+            raise ValueError("unsupported fixture component")
+        recipes = json.loads((Path(__file__).resolve().parents[2] / "native/recipes.json").read_text())
+        entries = {BAKED + "/bin/" + component: elf(),
+                   BAKED + "/share/doc/" + component + "/copyright": b"fixture license"}
+        if component == "nginx":
+            entries[BAKED + "/etc/nginx/mime.types"] = b"types {}\n"
+            entries[BAKED + "/share/nginx/html/index.html"] = b"fixture page"
+            entries[BAKED + "/bin/nginx-dev-tool"] = b"not a runtime tool"
+        make_deb(root, name=component, version=recipes["components"][component]["packageVersion"], entries=entries)
+        recipe_dir = root / "packages" / component
         recipe_dir.mkdir(parents=True)
         (recipe_dir / "build.sh").write_text("# Synthetic fixture recipe: never an actual Android build.\n")
-        recipes = json.loads((Path(__file__).resolve().parents[2] / "native/recipes.json").read_text())
         provenance = {
             "applicationId": "io.github.masgzy.nekoport", "arch": "aarch64", "prefix": PREFIX,
             "recipeSha256": prepare.digest_tree(recipe_dir), "termuxCommit": recipes["termuxCommit"],
-            "sourcePackages": ["lighttpd"], "toolchainRuntimeExceptions": {},
+            "sourcePackages": [component], "component": component, "toolchainRuntimeExceptions": {},
             "verification": "candidate", "syntheticFixture": True, "deviceTested": False,
         }
         return bundle.build_bundle(root, root, recipes, provenance, output)
@@ -284,6 +292,24 @@ class NativeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bundle.write_tar(self.root / "long.tar.gz", {"prefix/" + "x" * 256: b"a"})
 
+    def test_nginx_candidate_and_component_isolation(self):
+        catalog = write_smoke_fixture(self.root / "nginx", "nginx")
+        release = catalog["releases"][0]
+        self.assertEqual(release["component"], "nginx")
+        self.assertEqual(release["components"], {"nginx": "1.31.11-1"})
+        self.assertEqual(release["verification"], "candidate")
+        with tarfile.open(self.root / "nginx" / release["archiveUrl"].rsplit("/", 1)[1]) as tar:
+            self.assertEqual(tar.getmember("prefix/bin/nginx").mode, 0o755)
+            self.assertEqual(tar.extractfile("prefix/etc/nginx/mime.types").read(), b"types {}\n")
+            self.assertEqual(tar.extractfile("prefix/share/nginx/html/index.html").read(), b"fixture page")
+            self.assertNotIn("prefix/bin/nginx-dev-tool", tar.getnames())
+            self.assertNotIn("prefix/bin/lighttpd", tar.getnames())
+        self.assertFalse(bundle.runtime_path("bin/lighttpd", "nginx"))
+        self.assertFalse(bundle.runtime_path("etc/lighttpd/lighttpd.conf", "nginx"))
+        self.assertFalse(bundle.runtime_path("share/nginx/html/index.html", "lighttpd"))
+        with self.assertRaises(ValueError):
+            bundle.collect_runtime({}, [], PREFIX, self.root, "unsupported")
+
     def test_elf_architecture(self):
         bundle.check_elf(elf(), "aarch64")
         with self.assertRaises(ValueError):
@@ -301,9 +327,14 @@ class NativeTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--write-smoke-fixture":
-        destination = Path(sys.argv[2])
-        write_smoke_fixture(destination)
+    if sys.argv[1:2] == ["--write-smoke-fixture"]:
+        import argparse
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--write-smoke-fixture", type=Path, required=True)
+        parser.add_argument("--component", choices=["lighttpd", "nginx"], default="lighttpd")
+        args = parser.parse_args()
+        destination = args.write_smoke_fixture
+        write_smoke_fixture(destination, args.component)
         print(destination / "catalog-fragment.json")
     else:
         unittest.main()

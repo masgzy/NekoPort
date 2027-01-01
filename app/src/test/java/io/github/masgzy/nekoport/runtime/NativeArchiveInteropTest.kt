@@ -42,7 +42,7 @@ class NativeArchiveInteropTest {
         val destination = File(temporary.root, "extracted")
         val bundle = NativeArchive.extract(archive, destination, release)
         assertEquals(release.id, bundle.releaseId)
-        assertTrue(File(destination, "prefix/bin/lighttpd").canExecute())
+        assertTrue(File(destination, "prefix/bin/${release.component}").canExecute())
         assertTrue(bundle.packages.values.flatMap { it.files }.none { it.startsWith("prefix/") })
     }
 }

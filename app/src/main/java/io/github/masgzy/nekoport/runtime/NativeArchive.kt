@@ -87,8 +87,9 @@ internal object NativeArchive {
             NativeCatalogCodec.validateBundle(bundle, release)
             val expected = bundle.packages.values.flatMap { it.files }.toSet()
             require(actual == expected) { "archive files do not match manifest" }
-            val executable = File(destination, "prefix/bin/lighttpd")
-            require("bin/lighttpd" in actual) { "missing lighttpd executable" }
+            val component = bundle.components.keys.single()
+            val executable = File(destination, "prefix/bin/$component")
+            require("bin/$component" in actual) { "missing $component executable" }
             validateElf(executable, release.arch)
             for (path in actual) {
                 if (path.startsWith("bin/")) {
