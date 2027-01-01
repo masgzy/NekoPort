@@ -22,3 +22,7 @@ nekoport-release.keystore
 
 # Kotlin
 .kotlin/
+
+# Python producer tests
+__pycache__/
+*.py[cod]
