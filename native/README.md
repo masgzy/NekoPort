@@ -45,6 +45,11 @@ GitHub Actions 的 **Native runtime candidates (manual only)** 中选择 app/ABI
 这只是语法验证，不是可信发布者认证，不能盲信第三方给的 digest。
 没有 `latest` 回退，也不会自动挑新镜像。官方脚本/NDK要求必须与输入镜像匹配。
 
+新工作流尚未进入默认分支时，GitHub 不会登记其独立手动启动入口。无需合并即可
+通过已有 **CI** 工作流选择测试分支，并显式填写 `native_builder_digest` 启动同一
+候选工作流；此入口固定 `ci` appId 和 `aarch64`，跳过 APK 构建、不传递任何 secrets。
+该字段留空时仍是原来的 APK CI；push/PR 不会触发原生实编。
+
 工作流只拥有 `contents: read`，仅上传 Actions artifacts，不 publish Release、
 不写正式 catalog、不签名、不标 verified。候选 URL 仅是约定的未来发布位置，
 并不证明 URL 已存在。镜像包含完整 Ubuntu/LLVM/JDK/SDK/NDK，源码构建会消耗

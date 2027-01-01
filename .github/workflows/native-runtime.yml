@@ -1,6 +1,17 @@
 name: Native runtime candidates (manual only)
 
 on:
+  workflow_call:
+    inputs:
+      architecture:
+        type: string
+        required: true
+      application:
+        type: string
+        required: true
+      builder_digest:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       architecture:
