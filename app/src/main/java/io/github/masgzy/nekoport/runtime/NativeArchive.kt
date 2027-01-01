@@ -91,6 +91,10 @@ internal object NativeArchive {
             val executable = File(destination, "prefix/bin/$component")
             require("bin/$component" in actual) { "missing $component executable" }
             validateElf(executable, release.arch)
+            if (component == "pure-ftpd") {
+                require("bin/pure-pw" in actual) { "missing pure-pw executable" }
+                validateElf(File(destination, "prefix/bin/pure-pw"), release.arch)
+            }
             for (path in actual) {
                 if (path.startsWith("bin/")) {
                     require(File(destination, "prefix/$path").setExecutable(true, true)) {

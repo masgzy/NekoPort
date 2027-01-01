@@ -79,7 +79,7 @@ internal object NativeCatalogCodec {
     private const val MAX_SIGNATURE_BYTES = 16 * 1024
     private const val APP_ID = "io.github.masgzy.nekoport"
     private val architectures = setOf("aarch64", "arm", "x86_64", "i686")
-    private val components = setOf("lighttpd", "nginx")
+    private val components = setOf("lighttpd", "nginx", "pure-ftpd")
     private val sha256 = Regex("[0-9a-f]{64}")
     private val commit = Regex("[0-9a-f]{40}")
     private val identifier = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")

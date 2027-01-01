@@ -21,7 +21,7 @@ on:
       component:
         description: Audited source recipe (candidate only, not lifecycle certification)
         type: choice
-        options: [lighttpd, nginx]
+        options: [lighttpd, nginx, pure-ftpd]
         default: lighttpd
         required: true
       architecture:
@@ -62,7 +62,7 @@ jobs:
           import json, os, re
           digest = os.environ['DIGEST']
           assert re.fullmatch(r'sha256:[0-9a-f]{64}', digest), 'Exact official image digest required; no latest fallback'
-          assert os.environ['COMPONENT'] in ['lighttpd', 'nginx']
+          assert os.environ['COMPONENT'] in ['lighttpd', 'nginx', 'pure-ftpd']
           supported = ['aarch64', 'arm', 'x86_64', 'i686']
           selected = os.environ['ARCH']
           assert selected == 'all' or selected in supported

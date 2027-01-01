@@ -14,6 +14,8 @@ import tarfile
 
 ARCHES = {"aarch64": 183, "arm": 40, "x86_64": 62, "i686": 3}
 APP_IDS = {"io.github.masgzy.nekoport", "io.github.masgzy.nekoport.ci"}
+EXECUTABLES = {"lighttpd": {"bin/lighttpd"}, "nginx": {"bin/nginx"},
+               "pure-ftpd": {"bin/pure-ftpd", "bin/pure-pw"}}
 NAME = re.compile(r"[a-z0-9][a-z0-9+.-]*\Z")
 MAX_FILE = 128 * 1024 * 1024
 MAX_TOTAL = 1024 * 1024 * 1024
@@ -226,9 +228,10 @@ def link_target(path, entry, baked):
 
 def runtime_path(relative, component="lighttpd"):
     # Deliberate runtime allowlist, not a copy of the installed build prefix.
-    return (relative == "bin/" + component or
+    return (relative in EXECUTABLES.get(component, set()) or
+            (component == "pure-ftpd" and relative == "etc/pure-ftpd.conf") or
             (relative.startswith("lib/") and re.search(r"\.so(?:\.[0-9]+)*$", relative) is not None) or
-            relative.startswith("etc/" + component + "/") or
+            (component in {"lighttpd", "nginx"} and relative.startswith("etc/" + component + "/")) or
             (component == "nginx" and relative.startswith("share/nginx/html/")) or
             relative in {"etc/tls/cert.pem", "etc/tls/openssl.cnf", "etc/tls-3/cert.pem", "etc/tls-3/openssl.cnf",
                          "etc/tls/certs/.nekoport-empty-store"} or
@@ -238,7 +241,7 @@ def runtime_path(relative, component="lighttpd"):
 
 
 def collect_runtime(packages, closure, prefix, licenses, component="lighttpd"):
-    if component not in {"lighttpd", "nginx"}:
+    if component not in EXECUTABLES:
         fail("unsupported component")
     baked = prefix.removeprefix("/")
     all_entries, owner, files_by_package = {}, {}, {n: [] for n in closure}
@@ -319,8 +322,9 @@ def collect_runtime(packages, closure, prefix, licenses, component="lighttpd"):
     for relative, data in output.items():
         if b"/data/data/com.termux/" in data or b"/data/user/0/com.termux/" in data:
             fail("default Termux prefix leaked: " + relative)
-    if "bin/" + component not in output:
-        fail("missing " + component + " executable")
+    for executable in sorted(EXECUTABLES[component]):
+        if executable not in output:
+            fail("missing " + executable.removeprefix("bin/") + " executable")
     for name in closure:
         if not any(p.startswith("share/doc/") or p.startswith("share/LICENSES/")
                    for p in files_by_package[name]):
@@ -337,7 +341,9 @@ def check_elf(data, arch):
         fail("ELF architecture mismatch")
 
 
-def write_tar(path, files):
+def write_tar(path, files, executable_paths=()):
+    if set(executable_paths) - set(files):
+        fail("executable is missing from archive")
     with path.open("wb") as raw:
         with gzip.GzipFile(fileobj=raw, mode="wb", mtime=0, filename="") as zipped:
             with tarfile.open(fileobj=zipped, mode="w", format=tarfile.USTAR_FORMAT) as archive:
@@ -356,7 +362,7 @@ def write_tar(path, files):
                     archive.addfile(entry)
                 for name, data in sorted(files.items()):
                     entry = tarfile.TarInfo(name)
-                    entry.size, entry.mode = len(data), 0o755 if name.startswith("prefix/bin/") else 0o644
+                    entry.size, entry.mode = len(data), 0o755 if name in executable_paths else 0o644
                     try:
                         archive.addfile(entry, io.BytesIO(data))
                     except ValueError as error:
@@ -365,7 +371,7 @@ def write_tar(path, files):
 
 def build_bundle(debs, checkout, recipes, provenance, output, now=None):
     component = provenance.get("component", "lighttpd")
-    if component not in {"lighttpd", "nginx"}:
+    if component not in EXECUTABLES:
         fail("unsupported component")
     app_id, arch = provenance["applicationId"], provenance["arch"]
     if app_id not in APP_IDS or arch not in ARCHES:
@@ -412,7 +418,7 @@ def build_bundle(debs, checkout, recipes, provenance, output, now=None):
     output.mkdir(parents=True, exist_ok=True)
     filename = release_id + ".tar.gz"
     archive = output / filename
-    write_tar(archive, files)
+    write_tar(archive, files, {"prefix/" + name for name in EXECUTABLES[component]})
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         fail("timestamp must be timezone-aware")

@@ -43,8 +43,27 @@ def digest_tree(directory):
     return h.hexdigest()
 
 
+def validate_recipe_pin(text, component):
+    # Compare literal pinned assignments, never source/evaluate an untrusted shell.
+    version = component.get("recipeVersion", component["upstreamVersion"])
+    revision = component.get("recipeRevision", 1)
+    if type(revision) is not int or revision < 0:
+        fail("invalid recipe revision")
+    expected_package = version + ("-" + str(revision) if revision else "")
+    if component["packageVersion"] != expected_package:
+        fail("recipe/package version mismatch")
+    for key, expected in [("TERMUX_PKG_VERSION", '"' + version + '"'),
+                          ("TERMUX_PKG_SHA256", component["sourceSha256"])]:
+        matches = [line for line in text.splitlines() if line.startswith(key + "=")]
+        if matches != [key + "=" + expected]:
+            fail("source/version pin mismatch")
+    revisions = [line for line in text.splitlines() if line.startswith("TERMUX_PKG_REVISION=")]
+    if revisions != ["TERMUX_PKG_REVISION=" + str(revision)] and not (revision == 0 and not revisions):
+        fail("recipe revision pin mismatch")
+
+
 def prepare(checkout, recipes, application_id, arch, image_digest, output, component_name="lighttpd"):
-    if component_name not in {"lighttpd", "nginx"}:
+    if component_name not in {"lighttpd", "nginx", "pure-ftpd"}:
         fail("unsupported component")
     if application_id not in recipes["applicationIds"]:
         fail("unsupported applicationId")
@@ -58,10 +77,7 @@ def prepare(checkout, recipes, application_id, arch, image_digest, output, compo
     recipe = checkout / "packages" / component_name / "build.sh"
     text = recipe.read_text()
     component = recipes["components"][component_name]
-    for expected in ['TERMUX_PKG_VERSION="' + component["upstreamVersion"] + '"',
-                     'TERMUX_PKG_REVISION=1', 'TERMUX_PKG_SHA256=' + component["sourceSha256"]]:
-        if expected not in text.splitlines():
-            fail(component_name + " source/version pin mismatch")
+    validate_recipe_pin(text, component)
     recipe_sha = digest_tree(recipe.parent)
     env = dict(os.environ, TERMUX_ARCH=arch, TERMUX_ON_DEVICE_BUILD="false")
     order = subprocess.check_output(
@@ -74,8 +90,11 @@ def prepare(checkout, recipes, application_id, arch, image_digest, output, compo
             fail("unsupported source dependency: " + line)
         names.add(fields[0])
     # Audit boundary: adding a recipe requires reviewing its complete source path.
-    audited = {"libandroid-glob", "libcrypt", "openssl", "openssl3", "pcre2", "zlib", "ca-certificates"}
-    audited |= {"lighttpd", "libandroid-spawn", "libbz2", "libc++"} if component_name == "lighttpd" else {"nginx"}
+    audited = {"libcrypt", "openssl", "openssl3", "zlib", "ca-certificates", component_name}
+    if component_name in {"lighttpd", "nginx"}:
+        audited |= {"libandroid-glob", "pcre2"}
+    if component_name == "lighttpd":
+        audited |= {"libandroid-spawn", "libbz2", "libc++"}
     unsupported = names - audited
     if unsupported:
         fail("unreviewed source dependency: " + ", ".join(sorted(unsupported)))
@@ -141,7 +160,7 @@ def main():
     parser.add_argument("--arch", required=True)
     parser.add_argument("--builder-digest", required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--component", choices=["lighttpd", "nginx"], default="lighttpd")
+    parser.add_argument("--component", choices=["lighttpd", "nginx", "pure-ftpd"], default="lighttpd")
     args = parser.parse_args()
     prepare(args.checkout.resolve(), json.loads(args.recipes.read_text()), args.application_id,
             args.arch, args.builder_digest, args.output, args.component)

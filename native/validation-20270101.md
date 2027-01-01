@@ -1,5 +1,8 @@
 # Lighttpd 第一阶段：真实候选验证记录
 
+这是首个 ci/aarch64 的历史记录；后续两种包名 × 四 ABI 的独立构建结果见
+`validation-lighttpd-matrix-20270101.md`，勿把本文单次结果外推为整个矩阵。
+
 ## 结果及不可外推的范围
 
 2027-01-01，**仅 ci applicationId / aarch64** 完成原生源码构建和完整候选打包。

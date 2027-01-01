@@ -15,6 +15,18 @@
     }
   },
   "components": {
+    "pure-ftpd": {
+      "branch": "1.0",
+      "upstreamVersion": "1.0.55",
+      "recipeVersion": "1.0.55",
+      "recipeRevision": 0,
+      "packageVersion": "1.0.55",
+      "sourceUrl": "https://download.pureftpd.org/pub/pure-ftpd/releases/pure-ftpd-1.0.55.tar.gz",
+      "sourceSha256": "a732d80ffd43826b39e6fee347ce3effc03f4add59a574a7eebd12dc520aaa27",
+      "supportStatus": "active",
+      "supportCheckedAt": "2027-01-01",
+      "supportUntil": null
+    },
     "nginx": {
       "branch": "1.31",
       "upstreamVersion": "1.31.11",

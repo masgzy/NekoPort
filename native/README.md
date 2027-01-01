@@ -3,8 +3,13 @@
 这不是 Termux bootstrap，也不安装 Termux APK、终端或包管理器。复用官方
 Termux Android/Bionic 配方，在独立 App 的固定私有目录构建服务器和依赖。
 **所有输出都是 unsigned candidate，不能直接作为正式目录安装；没有真机通过、
-维护周期认证或可重现构建保证。** 当前已实编 lighttpd；nginx 为新增候选路径，
-其余引擎仍在配方/依赖审核，不代表已全部实现或验证。
+维护周期认证或可重现构建保证。** 当前已实编 lighttpd 双包名四 ABI、nginx 的 ci/aarch64；
+Pure-FTPd 也已接入待实编的独立候选路径；其余引擎仍在配方/依赖审核，
+不代表已全部实现或验证。
+
+真实输入、下载摘要、离线 consumer 校验和未验证边界分别记录在
+`validation-lighttpd-matrix-20270101.md` 与 `validation-nginx-20270101.md`；
+32 位 Lighttpd 是 4KiB ELF 段，不能称四 ABI 均通过 16KiB。
 
 ## 固定输入与隔离边界
 
@@ -14,6 +19,11 @@ Termux Android/Bionic 配方，在独立 App 的固定私有目录构建服务�
 - nginx `1.31.11-1`，上游 SHA-256
   `70a9423c0adb82c6092ce2aed7b724c0fb5a50ca15749b1be36f5d76eb19915e`。
   此为固定上游配方的 mainline 候选，不冒称稳定/LTS 或已确认维护周期。
+- Pure-FTPd `1.0.55`（配方 revision 默认为 0，真实包版本不加 `-0`），源码 SHA-256
+  `a732d80ffd43826b39e6fee347ce3effc03f4add59a574a7eebd12dc520aaa27`。
+  仅收 `pure-ftpd` / `pure-pw` 两个运行工具、明确配置、依赖库、TLS 与许可证；
+  不带 Perl 控制脚本。该 nonroot 配方不提供 chroot 隔离，FTP 收发、PureDB、TLS
+  仍需真机测试，不能由编译成功推断。
 - 两种 applicationId：`io.github.masgzy.nekoport`、`io.github.masgzy.nekoport.ci`。
   每个 ABI 使用独立 job 和全新容器，绝不混用两种产物/旧 prefix/构建标记。
 - 四 ABI：`aarch64`、`arm`、`x86_64`、`i686`；Termux 工具链默认构建 API 24，

@@ -60,15 +60,19 @@ def make_deb(directory, name="lighttpd", version="1.4.85-1", depends="", entries
     return path
 
 
-def write_smoke_fixture(output, component="lighttpd"):
+def write_smoke_fixture(output, component="lighttpd", pure_pw_bytes=None):
     """Use the real producer/schema unmodified for consumer interoperability."""
     with tempfile.TemporaryDirectory(prefix="nekoport-native-fixture-") as temp:
         root = Path(temp)
-        if component not in {"lighttpd", "nginx"}:
+        if component not in {"lighttpd", "nginx", "pure-ftpd"}:
             raise ValueError("unsupported fixture component")
         recipes = json.loads((Path(__file__).resolve().parents[2] / "native/recipes.json").read_text())
         entries = {BAKED + "/bin/" + component: elf(),
                    BAKED + "/share/doc/" + component + "/copyright": b"fixture license"}
+        if component == "pure-ftpd":
+            entries[BAKED + "/bin/pure-pw"] = elf() if pure_pw_bytes is None else pure_pw_bytes
+            entries[BAKED + "/etc/pure-ftpd.conf"] = b"# fixture configuration\n"
+            entries[BAKED + "/bin/pure-config.pl"] = b"#!/usr/bin/perl\n"
         if component == "nginx":
             entries[BAKED + "/etc/nginx/mime.types"] = b"types {}\n"
             entries[BAKED + "/share/nginx/html/index.html"] = b"fixture page"
@@ -102,6 +106,18 @@ class NativeTests(unittest.TestCase):
         self.assertTrue(prepare.DIGEST.fullmatch("sha256:" + "a" * 64))
         self.assertFalse(prepare.DIGEST.fullmatch("latest"))
         self.assertFalse(prepare.DIGEST.fullmatch("sha256:" + "a" * 63))
+
+    def test_recipe_pin_zero_revision_and_epoch(self):
+        pin = {"upstreamVersion": "2.4.72", "recipeVersion": "1:2.4.72", "recipeRevision": 1,
+               "packageVersion": "1:2.4.72-1", "sourceSha256": "a" * 64}
+        text = 'TERMUX_PKG_VERSION="1:2.4.72"\nTERMUX_PKG_REVISION=1\nTERMUX_PKG_SHA256=' + "a" * 64
+        prepare.validate_recipe_pin(text, pin)
+        zero = dict(pin, recipeRevision=0, packageVersion="1:2.4.72")
+        prepare.validate_recipe_pin(text.replace("TERMUX_PKG_REVISION=1\n", ""), zero)
+        for invalid, config in [(text, zero), (text + "\nTERMUX_PKG_REVISION=1", pin),
+                                (text, dict(pin, packageVersion="2.4.72-1"))]:
+            with self.assertRaises(ValueError):
+                prepare.validate_recipe_pin(invalid, config)
 
     def test_ca_store_patch_exact_context_and_shell(self):
         original = '\tmkdir -p $CERTDIR\n'
@@ -310,6 +326,31 @@ class NativeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bundle.collect_runtime({}, [], PREFIX, self.root, "unsupported")
 
+    def test_pure_ftpd_runtime_tools_and_isolation(self):
+        for invalid in [b"not ELF", elf("x86_64")]:
+            with self.assertRaises(ValueError):
+                write_smoke_fixture(self.root / "invalid-ftp", "pure-ftpd", pure_pw_bytes=invalid)
+        catalog = write_smoke_fixture(self.root / "ftp", "pure-ftpd")
+        release = catalog["releases"][0]
+        self.assertEqual(release["components"], {"pure-ftpd": "1.0.55"})
+        with tarfile.open(self.root / "ftp" / release["archiveUrl"].rsplit("/", 1)[1]) as tar:
+            for name in ["pure-ftpd", "pure-pw"]:
+                self.assertEqual(tar.getmember("prefix/bin/" + name).mode, 0o755)
+            self.assertIn("prefix/etc/pure-ftpd.conf", tar.getnames())
+            self.assertNotIn("prefix/bin/pure-config.pl", tar.getnames())
+        for name in ["bin/pure-pw", "etc/pure-ftpd.conf"]:
+            self.assertFalse(bundle.runtime_path(name, "nginx"))
+        self.assertFalse(bundle.runtime_path("etc/pure-ftpd/unaudited", "pure-ftpd"))
+        modes = self.root / "modes.tar.gz"
+        bundle.write_tar(modes, {"prefix/bin/allowed": b"a", "prefix/bin/other": b"b"}, {"prefix/bin/allowed"})
+        with tarfile.open(modes) as tar:
+            self.assertEqual(tar.getmember("prefix/bin/allowed").mode, 0o755)
+            self.assertEqual(tar.getmember("prefix/bin/other").mode, 0o644)
+        package = bundle.read_deb(make_deb(self.root, name="pure-ftpd", version="1.0.55", entries={
+            BAKED + "/bin/pure-ftpd": elf(), BAKED + "/share/doc/pure-ftpd/copyright": b"ISC"}))
+        with self.assertRaisesRegex(ValueError, "missing pure-pw"):
+            bundle.collect_runtime({"pure-ftpd": package}, ["pure-ftpd"], PREFIX, self.root, "pure-ftpd")
+
     def test_elf_architecture(self):
         bundle.check_elf(elf(), "aarch64")
         with self.assertRaises(ValueError):
@@ -331,7 +372,7 @@ if __name__ == "__main__":
         import argparse
         parser = argparse.ArgumentParser()
         parser.add_argument("--write-smoke-fixture", type=Path, required=True)
-        parser.add_argument("--component", choices=["lighttpd", "nginx"], default="lighttpd")
+        parser.add_argument("--component", choices=["lighttpd", "nginx", "pure-ftpd"], default="lighttpd")
         args = parser.parse_args()
         destination = args.write_smoke_fixture
         write_smoke_fixture(destination, args.component)

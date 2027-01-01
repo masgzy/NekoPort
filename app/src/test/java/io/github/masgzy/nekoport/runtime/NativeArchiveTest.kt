@@ -144,6 +144,30 @@ class NativeArchiveTest {
         }
     }
 
+    @Test fun pureFtpdRequiresBothDaemonAndValidPurePwElf() {
+        val release = release().copy(id = "pure-ftpd-test", component = "pure-ftpd", branch = "1.0",
+            upstreamVersion = "1.0.55", packageVersion = "1.0.55", components = mapOf("pure-ftpd" to "1.0.55"))
+        for ((index, helper) in listOf(null, "not ELF".toByteArray(), elf("x86_64"), elf()).withIndex()) {
+            val files = listOf("bin/pure-ftpd") + if (helper != null) listOf("bin/pure-pw") else emptyList()
+            val bundle = bundle(release, files).copy(packages = mapOf(
+                "pure-ftpd" to NativeBundlePackage("1.0.55", emptyList(), files)))
+            val entries = listOf(Entry("bundle.json", json.encodeToString(bundle).toByteArray()),
+                Entry("prefix/bin/pure-ftpd", elf())) +
+                if (helper != null) listOf(Entry("prefix/bin/pure-pw", helper)) else emptyList()
+            val archive = archive(tar(entries))
+            val authenticated = authenticated(archive, release, (elf().size + (helper?.size ?: 0)).toLong())
+            val dest = File(temporary.root, "ftp-$index")
+            if (index < 3) {
+                rejected { NativeArchive.extract(archive, dest, authenticated) }
+                assertFalse(dest.exists())
+            } else {
+                assertEquals(bundle, NativeArchive.extract(archive, dest, authenticated))
+                assertTrue(File(dest, "prefix/bin/pure-ftpd").canExecute())
+                assertTrue(File(dest, "prefix/bin/pure-pw").canExecute())
+            }
+        }
+    }
+
     @Test fun unsafePathsAndUnexpectedRootsAreRejected() {
         for (name in listOf("../escape", "/prefix/escape", "prefix/../escape", "prefix/./escape",
             "prefix//escape", "prefix/a\\b", "prefix/a\nb", "other/file", "bundle.json/child")) {

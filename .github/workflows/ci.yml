@@ -26,7 +26,7 @@ on:
       native_component:
         description: Audited native candidate component
         type: choice
-        options: [lighttpd, nginx]
+        options: [lighttpd, nginx, pure-ftpd]
         default: lighttpd
         required: false
 
