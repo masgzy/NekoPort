@@ -92,7 +92,7 @@
 
     <!-- Runtime -->
     <string name="native_runtime_title">原生运行时 · 第一阶段</string>
-    <string name="native_runtime_scope">第一方单组件完整 bundle（含依赖），当前候选范围为 Lighttpd、Nginx 或 Pure-FTPd，不含 PHP、Apache、MariaDB。候选不可安装，不支持组件混装。不会自动联网检查原生产物。</string>
+    <string name="native_runtime_scope">第一方单组件完整 bundle（含依赖），当前候选路径为 Lighttpd、Nginx、Apache 或 Pure-FTPd，尚不含 PHP、MariaDB。候选不可安装，接入路径不代表已实编或真机通过，不支持组件混装。不会自动联网检查原生产物。</string>
     <string name="native_runtime_policy">仅支持首次安装，不迁移旧运行时、不自动跨分支更新。手动检查后，可选择各受支持分支最新的 verified（已验证）版本。</string>
     <string name="native_runtime_legacy">检测到旧版 Termux 组件：请先自行备份站点、配置与数据库，再全部卸载旧组件，之后才能安装原生运行时。不会自动迁移或混装。</string>
     <string name="native_runtime_installed">已检测到原生运行时。第一阶段不支持更新或重复安装；安装操作已禁用，可在下方全部卸载。</string>

@@ -60,15 +60,31 @@ def make_deb(directory, name="lighttpd", version="1.4.85-1", depends="", entries
     return path
 
 
-def write_smoke_fixture(output, component="lighttpd", pure_pw_bytes=None):
+def write_smoke_fixture(output, component="lighttpd", pure_pw_bytes=None, apache_dso_bytes=None, target_pins=None):
     """Use the real producer/schema unmodified for consumer interoperability."""
     with tempfile.TemporaryDirectory(prefix="nekoport-native-fixture-") as temp:
         root = Path(temp)
-        if component not in {"lighttpd", "nginx", "pure-ftpd"}:
+        if component not in bundle.EXECUTABLES:
             raise ValueError("unsupported fixture component")
         recipes = json.loads((Path(__file__).resolve().parents[2] / "native/recipes.json").read_text())
         entries = {BAKED + "/bin/" + component: elf(),
                    BAKED + "/share/doc/" + component + "/copyright": b"fixture license"}
+        source_names = [component]
+        depends = ""
+        if component == "apache2":
+            del entries[BAKED + "/bin/apache2"]
+            entries[BAKED + "/bin/httpd"] = elf()
+            entries[BAKED + "/etc/apache2/mime.types"] = b"text/html html\n"
+            for name in bundle.APACHE_MODULES:
+                entries[BAKED + "/libexec/apache2/mod_" + name + ".so"] = elf() if apache_dso_bytes is None else apache_dso_bytes
+            entries[BAKED + "/bin/apachectl"] = b"#!/bin/sh\n"
+            entries[BAKED + "/libexec/apache2/libdummy-mod_proxy.so"] = elf()
+            source_names.append("util-linux")
+            depends = "libuuid (= 2.42.4-1)"
+            make_deb(root, name="libuuid", version="2.42.4-1", entries={
+                BAKED + "/lib/libuuid.so": elf(), BAKED + "/share/doc/libuuid/copyright": b"fixture license"})
+            if target_pins is not None:
+                recipes["components"][component]["targetPackages"] = target_pins
         if component == "pure-ftpd":
             entries[BAKED + "/bin/pure-pw"] = elf() if pure_pw_bytes is None else pure_pw_bytes
             entries[BAKED + "/etc/pure-ftpd.conf"] = b"# fixture configuration\n"
@@ -77,14 +93,16 @@ def write_smoke_fixture(output, component="lighttpd", pure_pw_bytes=None):
             entries[BAKED + "/etc/nginx/mime.types"] = b"types {}\n"
             entries[BAKED + "/share/nginx/html/index.html"] = b"fixture page"
             entries[BAKED + "/bin/nginx-dev-tool"] = b"not a runtime tool"
-        make_deb(root, name=component, version=recipes["components"][component]["packageVersion"], entries=entries)
-        recipe_dir = root / "packages" / component
-        recipe_dir.mkdir(parents=True)
-        (recipe_dir / "build.sh").write_text("# Synthetic fixture recipe: never an actual Android build.\n")
+        make_deb(root, name=component, version=recipes["components"][component]["packageVersion"], entries=entries, depends=depends)
+        for source in source_names:
+            recipe_dir = root / "packages" / source
+            recipe_dir.mkdir(parents=True)
+            (recipe_dir / "build.sh").write_text("# Synthetic fixture recipe: never an actual Android build.\n")
         provenance = {
             "applicationId": "io.github.masgzy.nekoport", "arch": "aarch64", "prefix": PREFIX,
-            "recipeSha256": prepare.digest_tree(recipe_dir), "termuxCommit": recipes["termuxCommit"],
-            "sourcePackages": [component], "component": component, "toolchainRuntimeExceptions": {},
+            "recipeSha256": prepare.digest_tree(root / "packages" / component), "termuxCommit": recipes["termuxCommit"],
+            "sourcePackages": source_names, "component": component, "toolchainRuntimeExceptions": {},
+            "sourceRecipeSha256": {name: prepare.digest_tree(root / "packages" / name) for name in source_names},
             "verification": "candidate", "syntheticFixture": True, "deviceTested": False,
         }
         return bundle.build_bundle(root, root, recipes, provenance, output)
@@ -303,6 +321,10 @@ class NativeTests(unittest.TestCase):
             owned = manifest["packages"]["lighttpd"]["files"]
             self.assertIn("bin/lighttpd", owned)
             self.assertTrue(all(not p.startswith("prefix/") for p in owned))
+        provenance["sourceRecipeSha256"] = {"lighttpd": prepare.digest_tree(self.root / "packages/lighttpd")}
+        (self.root / "packages/lighttpd/build.sh").write_text("changed after preparation")
+        with self.assertRaisesRegex(ValueError, "source recipe changed"):
+            bundle.build_bundle(self.root, self.root, recipes, provenance, self.root / "changed")
 
     def test_ustar_fails_without_format_downgrade(self):
         with self.assertRaises(ValueError):
@@ -351,6 +373,35 @@ class NativeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing pure-pw"):
             bundle.collect_runtime({"pure-ftpd": package}, ["pure-ftpd"], PREFIX, self.root, "pure-ftpd")
 
+    def test_apache_subpackage_mapping_modules_and_epoch(self):
+        catalog = write_smoke_fixture(self.root / "apache", "apache2")
+        release = catalog["releases"][0]
+        self.assertEqual(release["packageVersion"], "1:2.4.72-1")
+        self.assertNotIn(":", release["id"])
+        self.assertNotIn(":", release["archiveUrl"].removeprefix("https:"))
+        with tarfile.open(self.root / "apache" / release["archiveUrl"].rsplit("/", 1)[1]) as tar:
+            self.assertEqual(tar.getmember("prefix/bin/httpd").mode, 0o755)
+            self.assertIn("prefix/libexec/apache2/mod_proxy_fcgi.so", tar.getnames())
+            self.assertNotIn("prefix/bin/apachectl", tar.getnames())
+            self.assertNotIn("prefix/libexec/apache2/libdummy-mod_proxy.so", tar.getnames())
+            manifest = json.load(tar.extractfile("bundle.json"))
+            self.assertEqual(set(manifest["packages"]), {"apache2", "libuuid"})
+        with tarfile.open(self.root / "apache/source-recipes.tar.gz") as tar:
+            self.assertIn("recipes/util-linux/build.sh", tar.getnames())
+            self.assertNotIn("recipes/libuuid/build.sh", tar.getnames())
+        for invalid in [b"not ELF", elf("x86_64")]:
+            with self.assertRaises(ValueError):
+                write_smoke_fixture(self.root / "bad-apache", "apache2", apache_dso_bytes=invalid)
+        for source, version in [("libuuid", "2.42.4-1"), ("util-linux", "0")]:
+            pins = {"apache2": {"source": "apache2", "version": "1:2.4.72-1"},
+                    "libuuid": {"source": source, "version": version}}
+            with self.assertRaises(ValueError):
+                write_smoke_fixture(self.root / "bad-mapping", "apache2", target_pins=pins)
+        package = bundle.read_deb(make_deb(self.root, name="apache2", version="1:2.4.72-1", entries={
+            BAKED + "/bin/httpd": elf(), BAKED + "/share/doc/apache2/copyright": b"fixture"}))
+        with self.assertRaisesRegex(ValueError, "missing Apache runtime"):
+            bundle.collect_runtime({"apache2": package}, ["apache2"], PREFIX, self.root, "apache2")
+
     def test_elf_architecture(self):
         bundle.check_elf(elf(), "aarch64")
         with self.assertRaises(ValueError):
@@ -372,7 +423,7 @@ if __name__ == "__main__":
         import argparse
         parser = argparse.ArgumentParser()
         parser.add_argument("--write-smoke-fixture", type=Path, required=True)
-        parser.add_argument("--component", choices=["lighttpd", "nginx", "pure-ftpd"], default="lighttpd")
+        parser.add_argument("--component", choices=sorted(bundle.EXECUTABLES), default="lighttpd")
         args = parser.parse_args()
         destination = args.write_smoke_fixture
         write_smoke_fixture(destination, args.component)

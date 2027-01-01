@@ -26,7 +26,7 @@ on:
       native_component:
         description: Audited native candidate component
         type: choice
-        options: [lighttpd, nginx, pure-ftpd]
+        options: [lighttpd, nginx, pure-ftpd, apache2]
         default: lighttpd
         required: false
 
@@ -64,12 +64,12 @@ jobs:
       - name: Test offline native producer and prepare contract fixture (no native build)
         run: |
           python3 -m unittest discover -s scripts/native -p 'test_native.py' -v
-          for component in lighttpd nginx pure-ftpd; do
+          for component in lighttpd nginx pure-ftpd apache2; do
             python3 scripts/native/test_native.py --write-smoke-fixture "$RUNNER_TEMP/native-contract-fixture/$component" --component "$component"
           done
       - name: Unit tests
         env:
-          NEKOPORT_NATIVE_FIXTURE_PATHS: ${{ runner.temp }}/native-contract-fixture/lighttpd:${{ runner.temp }}/native-contract-fixture/nginx:${{ runner.temp }}/native-contract-fixture/pure-ftpd
+          NEKOPORT_NATIVE_FIXTURE_PATHS: ${{ runner.temp }}/native-contract-fixture/lighttpd:${{ runner.temp }}/native-contract-fixture/nginx:${{ runner.temp }}/native-contract-fixture/pure-ftpd:${{ runner.temp }}/native-contract-fixture/apache2
         run: ./gradlew :app:testDebugUnitTest --no-daemon
       - name: Upload unit test reports
         if: always()

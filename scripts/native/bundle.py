@@ -15,7 +15,9 @@ import tarfile
 ARCHES = {"aarch64": 183, "arm": 40, "x86_64": 62, "i686": 3}
 APP_IDS = {"io.github.masgzy.nekoport", "io.github.masgzy.nekoport.ci"}
 EXECUTABLES = {"lighttpd": {"bin/lighttpd"}, "nginx": {"bin/nginx"},
-               "pure-ftpd": {"bin/pure-ftpd", "bin/pure-pw"}}
+               "pure-ftpd": {"bin/pure-ftpd", "bin/pure-pw"}, "apache2": {"bin/httpd"}}
+APACHE_MODULES = {"mpm_worker", "authz_core", "authz_host", "unixd", "log_config", "mime", "dir", "autoindex",
+                  "headers", "setenvif", "filter", "reqtimeout", "proxy", "proxy_fcgi", "rewrite"}
 NAME = re.compile(r"[a-z0-9][a-z0-9+.-]*\Z")
 MAX_FILE = 128 * 1024 * 1024
 MAX_TOTAL = 1024 * 1024 * 1024
@@ -231,8 +233,11 @@ def runtime_path(relative, component="lighttpd"):
     return (relative in EXECUTABLES.get(component, set()) or
             (component == "pure-ftpd" and relative == "etc/pure-ftpd.conf") or
             (relative.startswith("lib/") and re.search(r"\.so(?:\.[0-9]+)*$", relative) is not None) or
-            (component in {"lighttpd", "nginx"} and relative.startswith("etc/" + component + "/")) or
+            (component in {"lighttpd", "nginx", "apache2"} and relative.startswith("etc/" + component + "/")) or
             (component == "nginx" and relative.startswith("share/nginx/html/")) or
+            (component == "apache2" and re.fullmatch(r"libexec/apache2/mod_[a-zA-Z0-9_]+\.so", relative) is not None) or
+            (component == "apache2" and any(relative.startswith("share/apache2/" + path + "/")
+                                            for path in ["icons", "error", "default-site/htdocs"])) or
             relative in {"etc/tls/cert.pem", "etc/tls/openssl.cnf", "etc/tls-3/cert.pem", "etc/tls-3/openssl.cnf",
                          "etc/tls/certs/.nekoport-empty-store"} or
             relative.startswith("share/LICENSES/") or
@@ -325,6 +330,13 @@ def collect_runtime(packages, closure, prefix, licenses, component="lighttpd"):
     for executable in sorted(EXECUTABLES[component]):
         if executable not in output:
             fail("missing " + executable.removeprefix("bin/") + " executable")
+    if component == "apache2":
+        required = {"libexec/apache2/mod_" + name + ".so" for name in APACHE_MODULES}
+        required.add("etc/apache2/mime.types")
+        if required - set(output):
+            fail("missing Apache runtime data/module: " + ", ".join(sorted(required - set(output))))
+        if any(PurePosixPath(name).name.startswith("libdummy-") for name in output):
+            fail("link-time dummy library in runtime")
     for name in closure:
         if not any(p.startswith("share/doc/") or p.startswith("share/LICENSES/")
                    for p in files_by_package[name]):
@@ -391,16 +403,26 @@ def build_bundle(debs, checkout, recipes, provenance, output, now=None):
     expected = recipes["components"][component]
     if packages[component].version != expected["packageVersion"]:
         fail("root package version mismatch")
-    allowed = set(provenance["sourcePackages"]) | set(provenance["toolchainRuntimeExceptions"])
+    source_names = set(provenance["sourcePackages"]) | set(provenance["toolchainRuntimeExceptions"])
+    target_packages = expected.get("targetPackages")
+    allowed = set(target_packages) if target_packages is not None else source_names
     if set(closure) - allowed:
         fail("unreviewed target package in closure")
+    if target_packages is not None:
+        for name in closure:
+            pin = target_packages[name]
+            if pin["source"] not in source_names or packages[name].version != pin["version"]:
+                fail("target source/version mapping mismatch: " + name)
     payload, package_files, license_sources = collect_runtime(packages, closure, prefix,
         checkout / "packages/termux-licenses/LICENSES", component)
     for relative, data in payload.items():
-        if relative.startswith("bin/") or relative.startswith("lib/"):
+        if relative.startswith("bin/") or relative.startswith("lib/") or relative.startswith("libexec/apache2/"):
             check_elf(data, arch)
     components = {component: expected["packageVersion"]}
-    release_id = component + "-" + expected["packageVersion"] + "-" + app_id + "-" + arch + "-" + provenance["recipeSha256"][:16]
+    artifact_version = expected.get("artifactVersion", expected["packageVersion"])
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]*", artifact_version) or ".." in artifact_version:
+        fail("unsafe artifact version slug")
+    release_id = component + "-" + artifact_version + "-" + app_id + "-" + arch + "-" + provenance["recipeSha256"][:16]
     manifest = {
         "schemaVersion": 1, "releaseId": release_id, "applicationId": app_id,
         "arch": arch, "prefix": prefix, "termuxCommit": recipes["termuxCommit"],
@@ -423,7 +445,7 @@ def build_bundle(debs, checkout, recipes, provenance, output, now=None):
     if now.tzinfo is None:
         fail("timestamp must be timezone-aware")
     instant = lambda dt: dt.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    tag = "runtime-" + expected["packageVersion"] + "-" + recipes["termuxCommit"][:12]
+    tag = "runtime-" + component + "-" + artifact_version + "-" + recipes["termuxCommit"][:12]
     release = {
         "id": release_id, "component": component, "branch": expected["branch"],
         "upstreamVersion": expected["upstreamVersion"], "packageVersion": expected["packageVersion"],
@@ -447,13 +469,33 @@ def build_bundle(debs, checkout, recipes, provenance, output, now=None):
         unpackedBytes=release["unpackedBytes"])
     (output / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
     source_files = {}
-    for name in sorted(allowed):
+    for name in sorted(source_names):
+        if not NAME.fullmatch(name):
+            fail("unsafe source recipe name")
         recipe_dir = checkout / "packages" / name
+        if recipe_dir.is_symlink() or not recipe_dir.is_dir() or not (recipe_dir / "build.sh").is_file():
+            fail("missing source recipe directory: " + name)
+        recipe_digest = hashlib.sha256()
         for path in sorted(recipe_dir.rglob("*")):
             if path.is_symlink():
                 fail("source asset symlink forbidden")
             if path.is_file():
-                source_files["recipes/" + name + "/" + path.relative_to(recipe_dir).as_posix()] = path.read_bytes()
+                relative = path.relative_to(recipe_dir).as_posix()
+                data = path.read_bytes()
+                recipe_digest.update(relative.encode() + b"\0" + str(len(data)).encode() + b"\0" + data)
+                source_files["recipes/" + name + "/" + relative] = data
+        if "sourceRecipeSha256" in provenance and recipe_digest.hexdigest() != provenance["sourceRecipeSha256"].get(name):
+            fail("source recipe changed after preparation: " + name)
+    for relative in provenance.get("auxiliaryRecipeFiles", []):
+        if relative not in {"x11-packages/" + name + "/build.sh" for name in ["kitty", "alacritty", "foot"]}:
+            fail("unreviewed auxiliary recipe")
+        path = checkout / relative
+        if path.is_symlink() or not path.is_file():
+            fail("missing auxiliary recipe")
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != provenance["auxiliaryRecipeSha256"][relative]:
+            fail("auxiliary recipe changed")
+        source_files["auxiliary/" + relative] = data
     for name in license_sources:
         source_files["licenses/" + name] = (checkout / "packages/termux-licenses/LICENSES" / name).read_bytes()
     source_files["SOURCE-OFFER.txt"] = (

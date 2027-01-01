@@ -88,12 +88,22 @@ internal object NativeArchive {
             val expected = bundle.packages.values.flatMap { it.files }.toSet()
             require(actual == expected) { "archive files do not match manifest" }
             val component = bundle.components.keys.single()
-            val executable = File(destination, "prefix/bin/$component")
-            require("bin/$component" in actual) { "missing $component executable" }
+            val binary = if (component == "apache2") "httpd" else component
+            val executable = File(destination, "prefix/bin/$binary")
+            require("bin/$binary" in actual) { "missing $binary executable" }
             validateElf(executable, release.arch)
             if (component == "pure-ftpd") {
                 require("bin/pure-pw" in actual) { "missing pure-pw executable" }
                 validateElf(File(destination, "prefix/bin/pure-pw"), release.arch)
+            }
+            if (component == "apache2") {
+                require("etc/apache2/mime.types" in actual) { "missing Apache mime.types" }
+                for (module in listOf("mpm_worker", "authz_core", "authz_host", "unixd", "log_config", "mime",
+                    "dir", "autoindex", "headers", "setenvif", "filter", "reqtimeout", "proxy", "proxy_fcgi", "rewrite")) {
+                    val path = "libexec/apache2/mod_$module.so"
+                    require(path in actual) { "missing Apache module: $module" }
+                    validateElf(File(destination, "prefix/$path"), release.arch)
+                }
             }
             for (path in actual) {
                 if (path.startsWith("bin/")) {

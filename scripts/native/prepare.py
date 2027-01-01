@@ -63,7 +63,7 @@ def validate_recipe_pin(text, component):
 
 
 def prepare(checkout, recipes, application_id, arch, image_digest, output, component_name="lighttpd"):
-    if component_name not in {"lighttpd", "nginx", "pure-ftpd"}:
+    if component_name not in {"lighttpd", "nginx", "pure-ftpd", "apache2"}:
         fail("unsupported component")
     if application_id not in recipes["applicationIds"]:
         fail("unsupported applicationId")
@@ -91,10 +91,13 @@ def prepare(checkout, recipes, application_id, arch, image_digest, output, compo
         names.add(fields[0])
     # Audit boundary: adding a recipe requires reviewing its complete source path.
     audited = {"libcrypt", "openssl", "openssl3", "zlib", "ca-certificates", component_name}
-    if component_name in {"lighttpd", "nginx"}:
+    if component_name in {"lighttpd", "nginx", "apache2"}:
         audited |= {"libandroid-glob", "pcre2"}
     if component_name == "lighttpd":
         audited |= {"libandroid-spawn", "libbz2", "libc++"}
+    if component_name == "apache2":
+        audited |= {"apr", "apr-util", "util-linux", "libandroid-posix-semaphore", "libandroid-support",
+                    "libexpat", "libiconv", "libnghttp2", "libcap-ng", "ncurses", "readline"}
     unsupported = names - audited
     if unsupported:
         fail("unreviewed source dependency: " + ", ".join(sorted(unsupported)))
@@ -136,8 +139,16 @@ termux_download_deb_pac() { termux_error_exit "NekoPort: prebuilt target depende
         "source": component,
         "upstreamUrl": "https://github.com/termux/termux-packages/tree/" + actual,
         "patchedFilesSha256": {str(p.relative_to(checkout)): hashlib.sha256(p.read_bytes()).hexdigest()
-                               for p in [props, dependencies, ca_recipe]},
+                                for p in [props, dependencies, ca_recipe]},
     }
+    if component_name == "apache2":
+        provenance["auxiliaryRecipeFiles"] = ["x11-packages/" + name + "/build.sh"
+                                              for name in ["kitty", "alacritty", "foot"]]
+    source_names = names | set(recipes["toolchainRuntimeExceptions"])
+    provenance["sourceRecipeSha256"] = {name: digest_tree(checkout / "packages" / name)
+                                       for name in sorted(source_names)}
+    provenance["auxiliaryRecipeSha256"] = {name: hashlib.sha256((checkout / name).read_bytes()).hexdigest()
+                                          for name in provenance.get("auxiliaryRecipeFiles", [])}
     # Read properties from the right file (not the dependency script).
     provenance["toolchainProperties"] = {line.split("=", 1)[0]: line for line in props.read_text().splitlines()
         if any(key in line for key in ["TERMUX_NDK_VERSION_NUM:=", "TERMUX_NDK_REVISION:=", "TERMUX_HOST_LLVM_MAJOR_VERSION:="])}
@@ -160,7 +171,7 @@ def main():
     parser.add_argument("--arch", required=True)
     parser.add_argument("--builder-digest", required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--component", choices=["lighttpd", "nginx", "pure-ftpd"], default="lighttpd")
+    parser.add_argument("--component", choices=["lighttpd", "nginx", "pure-ftpd", "apache2"], default="lighttpd")
     args = parser.parse_args()
     prepare(args.checkout.resolve(), json.loads(args.recipes.read_text()), args.application_id,
             args.arch, args.builder_digest, args.output, args.component)

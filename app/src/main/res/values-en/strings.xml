@@ -88,7 +88,7 @@
 
     <!-- Runtime -->
     <string name="native_runtime_title">Native runtime · Phase 1</string>
-    <string name="native_runtime_scope">First-party single-component bundle with dependencies. Current candidates cover Lighttpd, Nginx or Pure-FTPd, not PHP, Apache or MariaDB. Candidates cannot be installed; mixing components is unsupported. Native releases are never checked automatically.</string>
+    <string name="native_runtime_scope">First-party single-component bundles with dependencies. Candidate paths cover Lighttpd, Nginx, Apache or Pure-FTPd, not yet PHP or MariaDB. Integration does not mean a successful native build or device test. Candidates cannot be installed; mixing components is unsupported. Native releases are never checked automatically.</string>
     <string name="native_runtime_policy">First installation only. No legacy migration or automatic cross-branch updates. Check manually to choose the latest verified release of each supported branch.</string>
     <string name="native_runtime_legacy">Legacy Termux components detected. Back up your sites, configuration and databases yourself, then uninstall all legacy components before installing the native runtime. No automatic migration or mixed installation.</string>
     <string name="native_runtime_installed">Native runtime detected. Phase 1 does not support updates or reinstallation; installation is disabled. Use Uninstall all below to remove it.</string>

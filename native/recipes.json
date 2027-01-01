@@ -15,6 +15,36 @@
     }
   },
   "components": {
+    "apache2": {
+      "branch": "2.4",
+      "upstreamVersion": "2.4.72",
+      "recipeVersion": "1:2.4.72",
+      "recipeRevision": 1,
+      "packageVersion": "1:2.4.72-1",
+      "artifactVersion": "e1-2.4.72-r1",
+      "sourceUrl": "https://downloads.apache.org/httpd/httpd-2.4.72.tar.bz2",
+      "sourceSha256": "da1f6afbe82a8f4425a0b1990c7faf1f8dc0432e12ed540680c6d9054ec37051",
+      "supportStatus": "active",
+      "supportCheckedAt": "2027-01-01",
+      "supportUntil": null,
+      "targetPackages": {
+        "apache2": {"source": "apache2", "version": "1:2.4.72-1"},
+        "apr": {"source": "apr", "version": "1.7.6-2"},
+        "apr-util": {"source": "apr-util", "version": "1.6.6"},
+        "libuuid": {"source": "util-linux", "version": "2.42.4-1"},
+        "libandroid-posix-semaphore": {"source": "libandroid-posix-semaphore", "version": "0.1-4"},
+        "libandroid-support": {"source": "libandroid-support", "version": "29-1"},
+        "libcrypt": {"source": "libcrypt", "version": "0.2-7"},
+        "libexpat": {"source": "libexpat", "version": "2.11.0"},
+        "libiconv": {"source": "libiconv", "version": "1.19.1"},
+        "libnghttp2": {"source": "libnghttp2", "version": "1.72.0"},
+        "openssl": {"source": "openssl", "version": "1:4.1.1"},
+        "openssl3": {"source": "openssl3", "version": "3.6.5"},
+        "ca-certificates": {"source": "ca-certificates", "version": "1:2026.12.03"},
+        "pcre2": {"source": "pcre2", "version": "10.50"},
+        "zlib": {"source": "zlib", "version": "1.4"}
+      }
+    },
     "pure-ftpd": {
       "branch": "1.0",
       "upstreamVersion": "1.0.55",

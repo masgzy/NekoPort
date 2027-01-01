@@ -48,7 +48,8 @@ class NativeArchiveInteropTest {
         val destination = File(temporary.root, "extracted-$index")
         val bundle = NativeArchive.extract(archive, destination, release)
         assertEquals(release.id, bundle.releaseId)
-        assertTrue(File(destination, "prefix/bin/${release.component}").canExecute())
+        val binary = if (release.component == "apache2") "httpd" else release.component
+        assertTrue(File(destination, "prefix/bin/$binary").canExecute())
         if (release.component == "pure-ftpd") {
             assertTrue(File(destination, "prefix/bin/pure-pw").canExecute())
         }

@@ -4,12 +4,14 @@
 Termux Android/Bionic 配方，在独立 App 的固定私有目录构建服务器和依赖。
 **所有输出都是 unsigned candidate，不能直接作为正式目录安装；没有真机通过、
 维护周期认证或可重现构建保证。** 当前已实编 lighttpd 双包名四 ABI、nginx 的 ci/aarch64；
-Pure-FTPd 也已接入待实编的独立候选路径；其余引擎仍在配方/依赖审核，
+Pure-FTPd 的 ci/aarch64 也已实编。Apache 为新增待实编候选路径；PHP/MariaDB 仍在审核实现，
 不代表已全部实现或验证。
 
 真实输入、下载摘要、离线 consumer 校验和未验证边界分别记录在
-`validation-lighttpd-matrix-20270101.md` 与 `validation-nginx-20270101.md`；
+`validation-lighttpd-matrix-20270101.md`、`validation-nginx-20270101.md`、`validation-pure-ftpd-20270101.md`；
 32 位 Lighttpd 是 4KiB ELF 段，不能称四 ABI 均通过 16KiB。
+测试分支署名改写的原/新 SHA 对应见 [历史映射](commit-identity-20270101.md)；
+原 Actions/provenance 继续保留实际测试 SHA，不冒称新提交重新构建过。
 
 ## 固定输入与隔离边界
 
@@ -24,6 +26,11 @@ Pure-FTPd 也已接入待实编的独立候选路径；其余引擎仍在配方/
   仅收 `pure-ftpd` / `pure-pw` 两个运行工具、明确配置、依赖库、TLS 与许可证；
   不带 Perl 控制脚本。该 nonroot 配方不提供 chroot 隔离，FTP 收发、PureDB、TLS
   仍需真机测试，不能由编译成功推断。
+- Apache `1:2.4.72-1` 候选路径分开 19 个 source recipe 与预计 15 个 target 包，
+  `libuuid` 映射到 `util-linux` 源；只收 httpd、真实模块、明确配置/数据和依赖。
+  必需 15 模块与 mime.types 缺失或错误 ABI 拒绝。epoch 保留在版本元数据，
+  安全制品名用 `e1-2.4.72-r1`，不放宽 catalog/URL 校验。
+  ncurses 使用的三份 X11 terminfo 来源元数据另行归档，不是构建 GUI。
 - 两种 applicationId：`io.github.masgzy.nekoport`、`io.github.masgzy.nekoport.ci`。
   每个 ABI 使用独立 job 和全新容器，绝不混用两种产物/旧 prefix/构建标记。
 - 四 ABI：`aarch64`、`arm`、`x86_64`、`i686`；Termux 工具链默认构建 API 24，

@@ -176,6 +176,35 @@ class NativeArchiveTest {
         }
     }
 
+    @Test fun apacheRequiresMimeTypesAndEveryCorrectArchitectureModule() {
+        val release = release().copy(id = "apache2-test", component = "apache2", branch = "2.4",
+            upstreamVersion = "2.4.72", packageVersion = "1:2.4.72-1", components = mapOf("apache2" to "1:2.4.72-1"))
+        val modules = listOf("mpm_worker", "authz_core", "authz_host", "unixd", "log_config", "mime", "dir",
+            "autoindex", "headers", "setenvif", "filter", "reqtimeout", "proxy", "proxy_fcgi", "rewrite")
+        for (mode in 0..3) {
+            val payload = linkedMapOf("bin/httpd" to elf())
+            if (mode != 2) payload["etc/apache2/mime.types"] = "text/html html".toByteArray()
+            for (module in modules) {
+                if (mode == 0 && module == "rewrite") continue
+                payload["libexec/apache2/mod_$module.so"] = if (mode == 1 && module == "rewrite") elf("arm") else elf()
+            }
+            val bundle = bundle(release, payload.keys.toList()).copy(packages = mapOf(
+                "apache2" to NativeBundlePackage("1:2.4.72-1", emptyList(), payload.keys.toList())))
+            val entries = listOf(Entry("bundle.json", json.encodeToString(bundle).toByteArray())) +
+                payload.map { (path, data) -> Entry("prefix/$path", data) }
+            val archive = archive(tar(entries))
+            val authenticated = authenticated(archive, release, payload.values.sumOf { it.size.toLong() })
+            val dest = File(temporary.root, "apache-$mode")
+            if (mode < 3) {
+                rejected { NativeArchive.extract(archive, dest, authenticated) }
+                assertFalse(dest.exists())
+            } else {
+                assertEquals(bundle, NativeArchive.extract(archive, dest, authenticated))
+                assertTrue(File(dest, "prefix/bin/httpd").canExecute())
+            }
+        }
+    }
+
     @Test fun linksDevicesFifosSparseAndHiddenExtensionHeadersAreRejected() {
         for (type in listOf('1', '2', '3', '4', '6', 'S', 'x', 'g', 'L', 'K')) {
             rejectEntries(entries() + Entry("prefix/evil", type = type.code.toByte()))
